@@ -143,6 +143,9 @@ kbd { font: 600 .7rem/1 ui-monospace, monospace; padding: .15rem .3rem; border-r
 .note { background: var(--override-bg); padding: .4rem .6rem; border-radius: 8px; }
 .end-round { display: flex; justify-content: space-between; margin-top: 1.5rem; }
 .q-images { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; }
+.q-img { display: block; margin: .5rem 0; }
+.q-img img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+.q-text .q-images { display: flex; }
 .q-images img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
 
 /* discussion */

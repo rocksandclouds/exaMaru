@@ -147,6 +147,32 @@ exaMaru die Original-Seiten und speichert die Abbildungen unter `/opt/examaru/da
 * ExamTopics blockiert unter Umständen automatisierte Zugriffe. Betroffene Fragen
   bekommen den Status „Fehler“ und lassen sich später mit „fehlgeschlagene erneut
   versuchen“ nachholen.
+* Die Bilder erscheinen an der Stelle der Platzhalter im Fragetext. Lösungsbilder, z. B. bei
+  Hotspot-Fragen, erscheinen erst nach „Antwort zeigen“.
+
+### Bilder aus dem Scraper-Cache (empfohlen)
+
+Der Scraper legt jede abgerufene Seite in `.examtopics_cache` ab. exaMaru kann die Seiten
+von dort lesen und muss dann nur noch die Bilddateien herunterladen. Das umgeht den
+Anti-Bot-Schutz der Diskussionsseiten. Auf dem PVE-Host (`SRC` = Scraper-Container,
+`DST` = exaMaru-Container):
+
+```bash
+SRC=<SCRAPER-ID>; DST=<EXAMARU-ID>
+pct exec $SRC -- tar -czf /tmp/examtopics-cache.tgz -C /opt/examtopics-scraper .examtopics_cache
+pct pull $SRC /tmp/examtopics-cache.tgz /tmp/examtopics-cache.tgz
+pct push $DST /tmp/examtopics-cache.tgz /tmp/examtopics-cache.tgz
+pct exec $DST -- tar -xzf /tmp/examtopics-cache.tgz -C /tmp
+pct exec $DST -- examaru images fetch --exam SC-300 --cache /tmp/.examtopics_cache --limit 5
+```
+
+Wenn die Testfragen `ok` melden, den letzten Befehl ohne `--limit 5` wiederholen. Fragen, die
+vorher mit Fehler abgebrochen sind, zusätzlich mit `--retry-errors`. Fehlt eine Seite im
+Cache, bekommt die Frage den Status „Fehler: Seite nicht im Scraper-Cache“.
+
+Damit auch der Knopf unter Admin → Bilder den Cache nutzt, `EXAMARU_SCRAPER_CACHE_DIR`
+in der `.env` auf das Verzeichnis setzen. Es muss dauerhaft liegen (nicht unter `/tmp`) und
+für den Benutzer `examaru` lesbar sein.
 
 ## 5. Reverse Proxy (optional)
 
@@ -253,6 +279,7 @@ Benutzer lassen sich auch im Web unter Admin → Benutzer verwalten.
 | `EXAMARU_DISPUTED_THRESHOLD` | `0.6` | unter diesem Konsens gilt eine Frage als umstritten |
 | `EXAMARU_MAX_UPLOAD_MB` | `50` | max. Größe beim Upload |
 | `EXAMARU_IMAGE_FETCH_DELAY_SECONDS` | `3` | Pause zwischen Seitenabrufen |
+| `EXAMARU_SCRAPER_CACHE_DIR` | – | HTML-Cache des Scrapers für das Bild-Nachladen |
 | `EXAMARU_BACKUP_DIR` | `/var/backups/examaru` | Ziel der Backups |
 | `EXAMARU_BACKUP_KEEP_DAYS` | `5` | Aufbewahrung in Tagen |
 

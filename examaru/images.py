@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -50,7 +51,10 @@ def _usable(src: str | None) -> bool:
     if src.startswith("data:"):
         return False
     path = urlsplit(src).path.lower()
-    return "/assets/" not in path and not path.endswith((".svg", ".ico"))
+    # Old ExamTopics exhibits live under /assets/media/exam-media/…; other /assets/ are site chrome.
+    if "/assets/" in path and "/assets/media/" not in path:
+        return False
+    return not path.endswith((".svg", ".ico"))
 
 
 def extract_image_urls(html: str, page_url: str) -> list[tuple[str, str]]:
@@ -72,6 +76,36 @@ def extract_image_urls(html: str, page_url: str) -> list[tuple[str, str]]:
         seen.add(url)
         result.append(("answer" if id(img) in answer_imgs else "question", url))
     return result
+
+
+class ScraperCache:
+    """Read pages from the examtopics-scraper HTML cache (``.examtopics_cache``).
+
+    The scraper stores every fetched page as ``<sha1(url)>.html``. Using it avoids
+    loading the (bot-protected) discussion pages again; only the images are downloaded.
+    """
+
+    def __init__(self, directory: Path | str):
+        self.directory = Path(directory)
+        if not self.directory.is_dir():
+            raise FetchError(f"Scraper-Cache nicht gefunden: {self.directory}")
+
+    @staticmethod
+    def _variants(url: str) -> list[str]:
+        url = url.strip()
+        base = url.rstrip("/")
+        out = [url, base, base + "/"]
+        if base.startswith("https://"):
+            out.append("http://" + base[len("https://"):])
+            out.append("http://" + base[len("https://"):] + "/")
+        return list(dict.fromkeys(out))
+
+    def read(self, url: str) -> str | None:
+        for variant in self._variants(url):
+            path = self.directory / f"{hashlib.sha1(variant.encode('utf-8')).hexdigest()}.html"
+            if path.is_file():
+                return path.read_text(encoding="utf-8", errors="replace")
+        return None
 
 
 def _request(client: httpx.Client, url: str, settings: Settings, attempts: int = 3) -> httpx.Response:
@@ -115,14 +149,24 @@ def _store_image(resp: httpx.Response, settings: Settings) -> tuple[str, str]:
 
 
 def fetch_for_question(session: Session, question: Question, client: httpx.Client,
-                       settings: Settings | None = None) -> str:
-    """Fetch images of one question. Returns the new images_status."""
+                       settings: Settings | None = None, cache: ScraperCache | None = None) -> str:
+    """Fetch images of one question. Returns the new images_status.
+
+    With ``cache`` the page is taken from the scraper cache only (no page request).
+    """
     settings = settings or get_settings()
     try:
-        page = _request(client, question.url, settings)
-        if is_blocked(page.text):
+        if cache is not None:
+            html = cache.read(question.url)
+            if html is None:
+                raise FetchError("Seite nicht im Scraper-Cache")
+            page_url = question.url
+        else:
+            page = _request(client, question.url, settings)
+            html, page_url = page.text, str(page.url)
+        if is_blocked(html):
             raise FetchError("von Anti-Bot-Schutz blockiert")
-        found = extract_image_urls(page.text, str(page.url))
+        found = extract_image_urls(html, page_url)
         stored: list[QuestionImage] = []
         positions = {"question": 0, "answer": 0}
         for role, url in found:
@@ -203,8 +247,11 @@ def run_fetch(
     client: httpx.Client | None = None,
     settings: Settings | None = None,
     on_step: Callable[[FetchProgress], None] | None = None,
+    cache: ScraperCache | None = None,
 ) -> FetchProgress:
     settings = settings or get_settings()
+    if cache is None and settings.scraper_cache_dir:
+        cache = ScraperCache(settings.scraper_cache_dir)
     progress = progress or FetchProgress()
     progress.running, progress.started_at = True, utcnow()
     own_client = client is None
@@ -217,14 +264,14 @@ def run_fetch(
             if stop is not None and stop.is_set():
                 progress.stopped = True
                 break
-            if i:
+            if i and cache is None:
                 time.sleep(settings.image_fetch_delay_seconds)
             with session_factory() as session:
                 question = session.get(Question, qid)
                 if question is None:
                     continue
                 progress.current = f"{question.sort_label} ({question.url})"
-                status = fetch_for_question(session, question, client, settings)
+                status = fetch_for_question(session, question, client, settings, cache)
                 if status == "error":
                     progress.last_error = f"{question.sort_label}: {question.images_error}"
                     progress.errors = (progress.errors + [progress.last_error])[-20:]
@@ -289,8 +336,15 @@ class ImageFetchJob:
 job = ImageFetchJob()
 
 
-def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: int | None) -> int:
+def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: int | None,
+                     cache_dir: str | None = None) -> int:
     from examaru.db import get_sessionmaker
+
+    try:
+        cache = ScraperCache(cache_dir) if cache_dir else None
+    except FetchError as exc:
+        print(exc)
+        return 1
 
     factory = get_sessionmaker()
     exam_id = None
@@ -310,7 +364,7 @@ def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: i
     stop = threading.Event()
     try:
         progress = run_fetch(factory, exam_id=exam_id, retry_errors=retry_errors, force=force,
-                             limit=limit, stop=stop, on_step=report)
+                             limit=limit, stop=stop, on_step=report, cache=cache)
     except KeyboardInterrupt:
         print("abgebrochen")
         return 130

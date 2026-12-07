@@ -22,8 +22,7 @@
   </div>
 
   <article class="card question">
-    <p class="q-text">{{ q.text|qtext }}</p>
-    {{ images(question_images) }}
+    <div class="q-text">{{ q.text|qtext(question_images) }}</div>
   </article>
 
   {% if kind != 'flashcard' %}

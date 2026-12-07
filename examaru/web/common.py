@@ -51,13 +51,34 @@ _BULLET_RE = re.compile(r"\s+(?=[•▪◦] )")
 _IMG_PLACEHOLDER_RE = re.compile(r"\s*\[[^\[\]\s]+\.(?:png|jpe?g|gif|bmp|webp)\]\s*", re.I)
 
 
-def format_question_text(value: str | None) -> Markup:
+def _img_tag(img, extra_class: str = "") -> Markup:
+    name = escape(img.file_name)
+    return Markup(f'<a class="q-img {extra_class}" href="/media/{name}" target="_blank">'
+                  f'<img src="/media/{name}" alt="Abbildung" loading="lazy"></a>')
+
+
+def format_question_text(value: str | None, images=None) -> Markup:
+    """Question text for display. With ``images`` (question images in page order) the
+    n-th image placeholder becomes the n-th image; leftover images follow the text."""
     text = _LEAD_RE.sub(r"\1\n", value or "")
     text = _PARA_RE.sub("\n\n", text)
     text = _BULLET_RE.sub("\n", text)
     parts = _IMG_PLACEHOLDER_RE.split(text)
-    out = Markup('\n<span class="img-ph">[Abbildung]</span>\n').join(escape(p) for p in parts)
-    return Markup(out.strip())
+    images = list(images or [])
+    out = Markup("")
+    for i, part in enumerate(parts):
+        out += escape(part)
+        if i < len(parts) - 1:
+            if i < len(images):
+                out += _img_tag(images[i])  # block element: no extra line breaks
+            else:
+                out += Markup('\n<span class="img-ph">[Abbildung]</span>\n')
+    out = Markup(out.strip())
+    rest = images[len(parts) - 1:]
+    if rest:
+        out += Markup('<span class="q-images">') + Markup("").join(_img_tag(img) for img in rest) \
+            + Markup("</span>")
+    return out
 
 
 def _fmt_pct(value: float | None) -> str:
@@ -66,7 +87,7 @@ def _fmt_pct(value: float | None) -> str:
 
 templates.env.filters["dt"] = _fmt_dt
 templates.env.filters["pct"] = _fmt_pct
-templates.env.filters["qtext"] = lambda v: format_question_text(v)
+templates.env.filters["qtext"] = format_question_text
 templates.env.globals["version"] = __version__
 templates.env.globals["MODES"] = MODES
 

@@ -112,3 +112,53 @@ def test_media_route_requires_login_and_serves_file(imported, settings, monkeypa
     r = tc.get(f"/media/{name}")
     assert r.status_code == 200 and r.content == PNG
     assert tc.get("/media/../../etc/passwd").status_code == 404
+
+
+def test_old_style_exam_media_urls_are_kept():
+    html = ('<div class="question-body"><img src="/assets/media/exam-media/04273/0000200001.png">'
+            '<img src="/assets/images/logo.png"></div>')
+    assert extract_image_urls(html, "https://www.examtopics.com/discussions/x/") == [
+        ("question", "https://www.examtopics.com/assets/media/exam-media/04273/0000200001.png")]
+
+
+def test_fetch_from_scraper_cache_does_not_request_page(imported, settings, tmp_path):
+    import hashlib
+
+    from examaru.images import ScraperCache
+
+    db = imported
+    q = db.query(Question).filter_by(number=5).one()
+    cache_dir = tmp_path / ".examtopics_cache"
+    cache_dir.mkdir()
+    # the scraper may have stored the URL without trailing slash
+    key = hashlib.sha1(q.url.rstrip("/").encode()).hexdigest()
+    (cache_dir / f"{key}.html").write_text(PAGE, encoding="utf-8")
+    requested = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if request.url.host == "img.examtopics.com":
+            return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+        return httpx.Response(403, text="blocked")
+
+    client = make_client(settings, httpx.MockTransport(handler))
+    cache = ScraperCache(cache_dir)
+    assert fetch_for_question(db, q, client, settings, cache) == "ok"
+    assert all("img.examtopics.com" in u for u in requested)
+    other = db.query(Question).filter(Question.id != q.id).first()
+    assert fetch_for_question(db, other, client, settings, cache) == "error"
+    assert "Scraper-Cache" in other.images_error
+
+
+def test_question_text_with_inline_images():
+    from types import SimpleNamespace
+
+    from examaru.web.common import format_question_text
+
+    imgs = [SimpleNamespace(file_name=f"{n}.png") for n in "abc"]
+    out = format_question_text("Exhibit: [sampleXML/x-1.png] Table: [sampleXML/x-2.png] Which?", imgs)
+    assert out.index("/media/a.png") < out.index("Table:") < out.index("/media/b.png")
+    assert "[Abbildung]" not in out
+    assert 'class="q-images"' in out and "/media/c.png" in out  # leftover image follows
+    out = format_question_text("A [sampleXML/x-1.png] B [sampleXML/x-2.png]", imgs[:1])
+    assert "/media/a.png" in out and out.count("[Abbildung]") == 1

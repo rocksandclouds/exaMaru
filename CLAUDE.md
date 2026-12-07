@@ -147,6 +147,12 @@ tests/           pytest
 * Web: ein Hintergrund-Thread pro Prozess (`images.job`) → uvicorn mit **einem** Worker
   betreiben. CLI: `examaru images fetch`.
 * Anti-Bot-Seiten werden erkannt (wie im Scraper) und als Fehler markiert.
+* Alternativ Seiten aus dem HTML-Cache des Scrapers (`.examtopics_cache/<sha1(url)>.html`):
+  `ScraperCache`, CLI `--cache DIR` bzw. `EXAMARU_SCRAPER_CACHE_DIR`. Dann wird nur das Bild
+  geladen, die Seite nie (fehlt sie → Fehler „nicht im Scraper-Cache“).
+* `/assets/media/…` (alte Exhibit-URLs) gilt als Bild, andere `/assets/` nicht.
+* Anzeige: Filter `qtext(images)` ersetzt den n-ten Platzhalter `[….png]` durch das n-te
+  Fragebild (Reihenfolge `position`); übrige Bilder folgen unter dem Text.
 
 ## Konventionen
 
