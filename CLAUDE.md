@@ -31,6 +31,14 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 
 * Fragetext: `Show Suggested Answer` am Ende entfernen, danach die angehängte
   Optionsliste (`A. … B. …`) abschneiden.
+* Neuere Scraper-Versionen liefern `options: {}` und hängen die Optionen an den Fragetext
+  an → `split_inline_options` (letztes `A.`, dem fortlaufend `B.`, `C.` … bis zum Textende
+  folgen; mind. 2 Optionen; kyrillische Doppelgänger wie `В` werden erkannt).
+* HTML-Entities (`&quot;`) werden in `clean_ws` dekodiert, `Submit Cancel` am Kommentarende
+  entfernt.
+* Anzeige: Filter `qtext` (`web/common.py`) setzt Absätze vor typischen Satzanfängen
+  (`You need`, `Which`, `NOTE:` …), Zeilen vor `•` und zeigt Bild-Platzhalter
+  `[sampleXML/….png]` als „[Abbildung]“. Nur Darstellung, ändert keinen Hash.
 * Diskussion: jeder Kommentar wird beim **ersten** `upvoted N times` abgeschnitten
   (dahinter folgen eingebettete Antworten, die der Scraper zusätzlich als eigene
   Einträge liefert). `Selected Answer: XY` wird als Auswahl erkannt (Buchstaben sortiert,

@@ -21,7 +21,7 @@
 </div>
 {% endif %}
 <article class="card question">
-  <p class="q-text">{{ q.text }}</p>
+  <p class="q-text">{{ q.text|qtext }}</p>
   {{ images(q.images|selectattr('role', 'equalto', 'question')|list) }}
   {% if q.options %}
   <div class="options readonly">

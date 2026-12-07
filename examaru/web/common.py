@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -37,12 +39,34 @@ def _fmt_dt(value: datetime | None, fmt: str = "%d.%m.%Y %H:%M") -> str:
     return value.astimezone(tz).strftime(fmt) if tz else value.strftime(fmt)
 
 
+# The scraper flattens the question to a single line. For display, start a new
+# paragraph at typical section starts and show image placeholders on their own line.
+_PARA_RE = re.compile(
+    r"(?<=[.?!:\])])\s+(?=(?:You need|You have|You plan|You are|You create|You configure|You deploy|"
+    r"Which |What |How |For each|To answer|NOTE:|Note:|Hot Area:|Select and Place:|Answer Area|"
+    r"The solution must|Solution:|Does this|Does the solution)\b)"
+)
+_LEAD_RE = re.compile(r"^(HOTSPOT|DRAG DROP|SIMULATION|CASE STUDY)\s*-?\s+")
+_BULLET_RE = re.compile(r"\s+(?=[•▪◦] )")
+_IMG_PLACEHOLDER_RE = re.compile(r"\s*\[[^\[\]\s]+\.(?:png|jpe?g|gif|bmp|webp)\]\s*", re.I)
+
+
+def format_question_text(value: str | None) -> Markup:
+    text = _LEAD_RE.sub(r"\1\n", value or "")
+    text = _PARA_RE.sub("\n\n", text)
+    text = _BULLET_RE.sub("\n", text)
+    parts = _IMG_PLACEHOLDER_RE.split(text)
+    out = Markup('\n<span class="img-ph">[Abbildung]</span>\n').join(escape(p) for p in parts)
+    return Markup(out.strip())
+
+
 def _fmt_pct(value: float | None) -> str:
     return "–" if value is None else f"{round(value * 100)} %"
 
 
 templates.env.filters["dt"] = _fmt_dt
 templates.env.filters["pct"] = _fmt_pct
+templates.env.filters["qtext"] = lambda v: format_question_text(v)
 templates.env.globals["version"] = __version__
 templates.env.globals["MODES"] = MODES
 
