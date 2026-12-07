@@ -1,0 +1,265 @@
+"""Study rounds: building rounds, answering, Leitner state updates (DB layer)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
+
+from examaru import leitner
+from examaru.config import Settings, get_settings
+from examaru.models import (
+    CardState,
+    Question,
+    RoundAnswer,
+    StudyRound,
+    UserExamProgress,
+    utcnow,
+)
+
+
+class StudyError(ValueError):
+    pass
+
+
+@dataclass
+class AnswerOutcome:
+    correct: bool | None
+    selected: str
+    repeat_queued: bool
+
+
+def load_cards(session: Session, user_id: int, exam_id: int) -> list[leitner.CardInfo]:
+    rows = session.execute(
+        select(Question.id, Question.topic, Question.number, CardState)
+        .outerjoin(
+            CardState,
+            (CardState.question_id == Question.id) & (CardState.user_id == user_id),
+        )
+        .where(Question.exam_id == exam_id, Question.is_archived.is_(False))
+    ).all()
+    cards = []
+    for qid, topic, number, state in rows:
+        if state is None:
+            cards.append(leitner.CardInfo(qid=qid, topic=topic, number=number))
+        else:
+            cards.append(
+                leitner.CardInfo(
+                    qid=qid,
+                    topic=topic,
+                    number=number,
+                    box=state.box if state.times_seen else None,
+                    last_round=state.last_round,
+                    times_seen=state.times_seen,
+                    times_wrong=state.times_wrong,
+                    last_result=state.last_result,
+                    hidden=state.hidden,
+                )
+            )
+    return cards
+
+
+def get_progress(session: Session, user_id: int, exam_id: int) -> UserExamProgress:
+    progress = session.get(UserExamProgress, (user_id, exam_id))
+    if progress is None:
+        progress = UserExamProgress(user_id=user_id, exam_id=exam_id, round_counter=0)
+        session.add(progress)
+        session.flush()
+    return progress
+
+
+def get_active_round(session: Session, user_id: int, exam_id: int | None = None) -> StudyRound | None:
+    stmt = select(StudyRound).where(StudyRound.user_id == user_id, StudyRound.finished_at.is_(None))
+    if exam_id is not None:
+        stmt = stmt.where(StudyRound.exam_id == exam_id)
+    return session.scalar(stmt.order_by(StudyRound.created_at.desc()))
+
+
+def start_round(
+    session: Session,
+    user_id: int,
+    exam_id: int,
+    mode: str,
+    size: int | None = None,
+    settings: Settings | None = None,
+) -> StudyRound:
+    settings = settings or get_settings()
+    if mode not in leitner.MODES:
+        raise StudyError(f"Unbekannter Modus: {mode}")
+    size = max(1, min(int(size or settings.default_round_size), 200))
+
+    # Only one open round per user and exam.
+    for open_round in session.scalars(
+        select(StudyRound).where(StudyRound.user_id == user_id, StudyRound.exam_id == exam_id,
+                                 StudyRound.finished_at.is_(None))
+    ):
+        open_round.finished_at = utcnow()
+    progress = get_progress(session, user_id, exam_id)
+    round_no = progress.round_counter + 1
+    cards = load_cards(session, user_id, exam_id)
+
+    if mode == leitner.MODE_LEITNER:
+        qids = leitner.select_leitner(cards, round_no, size, settings.intervals,
+                                      settings.new_card_ratio)
+    elif mode == leitner.MODE_WRONG:
+        qids = leitner.select_wrong(cards, size)
+    elif mode == leitner.MODE_NEW:
+        qids = leitner.select_new(cards, size)
+    else:
+        after = None
+        if progress.seq_topic is not None or progress.seq_number is not None:
+            big = 10**9
+            after = (
+                progress.seq_topic if progress.seq_topic is not None else big,
+                progress.seq_number if progress.seq_number is not None else big,
+                big,
+            )
+        qids = leitner.select_sequential(cards, size, after)
+        if qids:
+            by_id = {c.qid: c for c in cards}
+            last_card = by_id[qids[-1]]
+            progress.seq_topic, progress.seq_number = last_card.topic, last_card.number
+
+    if not qids:
+        raise StudyError("Für diesen Modus gibt es aktuell keine Fragen.")
+    progress.round_counter = round_no
+    rnd = StudyRound(user_id=user_id, exam_id=exam_id, mode=mode, size=size, round_no=round_no,
+                     queue=leitner.make_queue(qids), position=0)
+    session.add(rnd)
+    session.flush()
+    return rnd
+
+
+def current_item(rnd: StudyRound) -> dict | None:
+    if rnd.finished_at is not None or rnd.position >= len(rnd.queue):
+        return None
+    return rnd.queue[rnd.position]
+
+
+def answer_at_position(session: Session, rnd: StudyRound) -> RoundAnswer | None:
+    return session.scalar(
+        select(RoundAnswer).where(RoundAnswer.round_id == rnd.id,
+                                  RoundAnswer.position == rnd.position)
+    )
+
+
+def _get_state(session: Session, user_id: int, question_id: int) -> CardState:
+    state = session.get(CardState, (user_id, question_id))
+    if state is None:
+        state = CardState(user_id=user_id, question_id=question_id, box=1, last_round=0,
+                          times_seen=0, times_correct=0, times_wrong=0, hidden=False)
+        session.add(state)
+    return state
+
+
+def apply_result(state: CardState, correct: bool, round_no: int) -> None:
+    """Leitner transition for the first answer of a question in a round."""
+    state.box = leitner.next_box(state.box if state.times_seen else None, correct)
+    state.last_round = round_no
+    state.times_seen = (state.times_seen or 0) + 1
+    if correct:
+        state.times_correct = (state.times_correct or 0) + 1
+    else:
+        state.times_wrong = (state.times_wrong or 0) + 1
+    state.last_result = correct
+    state.last_answered_at = utcnow()
+
+
+def _record(
+    session: Session,
+    rnd: StudyRound,
+    question: Question,
+    selected: str,
+    correct: bool | None,
+    action: str,
+    settings: Settings,
+) -> AnswerOutcome:
+    item = current_item(rnd)
+    if item is None or item["qid"] != question.id:
+        raise StudyError("Diese Frage ist nicht (mehr) an der Reihe.")
+    if answer_at_position(session, rnd) is not None:
+        raise StudyError("Diese Frage wurde bereits beantwortet.")
+    is_repeat = bool(item.get("repeat"))
+    if correct is not None and not is_repeat:
+        apply_result(_get_state(session, rnd.user_id, question.id), correct, rnd.round_no)
+    repeat_queued = False
+    if correct is False:
+        repeat_queued = leitner.insert_repeat(rnd.queue, rnd.position,
+                                              settings.repeat_wrong_after,
+                                              settings.max_repeats_per_round)
+        flag_modified(rnd, "queue")
+    session.add(RoundAnswer(round_id=rnd.id, user_id=rnd.user_id, question_id=question.id,
+                            position=rnd.position, selected=selected or None, correct=correct,
+                            action=action, is_repeat=is_repeat))
+    session.flush()
+    return AnswerOutcome(correct=correct, selected=selected, repeat_queued=repeat_queued)
+
+
+def submit_answer(session: Session, rnd: StudyRound, question: Question, selected: str,
+                  settings: Settings | None = None) -> AnswerOutcome:
+    settings = settings or get_settings()
+    if question.effective_kind == "flashcard":
+        raise StudyError("Lernkarten werden selbst bewertet.")
+    valid = set(question.options or {})
+    norm = "".join(sorted({c for c in selected.upper() if c in valid}))
+    if not norm:
+        raise StudyError("Bitte mindestens eine Antwort wählen.")
+    correct = leitner.grade(norm, question.effective_answer)
+    return _record(session, rnd, question, norm, correct, "answer", settings)
+
+
+def self_rate(session: Session, rnd: StudyRound, question: Question, knew: bool,
+              settings: Settings | None = None) -> AnswerOutcome:
+    settings = settings or get_settings()
+    return _record(session, rnd, question, "", bool(knew), "self", settings)
+
+
+def mark_known(session: Session, rnd: StudyRound, question: Question,
+               settings: Settings | None = None) -> None:
+    """'Weiß ich': hide the question permanently and move on."""
+    settings = settings or get_settings()
+    _record(session, rnd, question, "", None, "known", settings)
+    # Drop pending repeats of this question.
+    rnd.queue = rnd.queue[: rnd.position + 1] + [
+        item for item in rnd.queue[rnd.position + 1:] if item["qid"] != question.id
+    ]
+    flag_modified(rnd, "queue")
+    set_hidden(session, rnd.user_id, question.id, True)
+    advance(rnd)
+
+
+def advance(rnd: StudyRound) -> None:
+    rnd.position += 1
+    if rnd.position >= len(rnd.queue):
+        rnd.finished_at = utcnow()
+
+
+def set_hidden(session: Session, user_id: int, question_id: int, hidden: bool) -> None:
+    state = _get_state(session, user_id, question_id)
+    state.hidden = hidden
+    state.hidden_at = utcnow() if hidden else None
+    session.flush()
+
+
+def unhide_all(session: Session, user_id: int, exam_id: int | None = None) -> int:
+    stmt = update(CardState).where(CardState.user_id == user_id, CardState.hidden.is_(True))
+    if exam_id is not None:
+        stmt = stmt.where(CardState.question_id.in_(
+            select(Question.id).where(Question.exam_id == exam_id)))
+    result = session.execute(stmt.values(hidden=False, hidden_at=None),
+                             execution_options={"synchronize_session": False})
+    return result.rowcount or 0
+
+
+def round_summary(session: Session, rnd: StudyRound) -> dict:
+    answers = session.scalars(select(RoundAnswer).where(RoundAnswer.round_id == rnd.id)).all()
+    first = [a for a in answers if not a.is_repeat]
+    return {
+        "total": len({a.question_id for a in answers}),
+        "correct": sum(1 for a in first if a.correct is True),
+        "wrong": sum(1 for a in first if a.correct is False),
+        "known": sum(1 for a in first if a.action == "known"),
+        "repeats": sum(1 for a in answers if a.is_repeat),
+    }

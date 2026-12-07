@@ -70,7 +70,7 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 * `card_states` – (user_id, question_id) PK, box 1–5, last_round, times_seen,
   times_correct, times_wrong, last_result, last_answered_at, hidden, hidden_at.
   Keine Zeile = „neu“.
-* `user_exam_progress` – (user_id, exam_id) PK, round_counter, seq_cursor
+* `user_exam_progress` – (user_id, exam_id) PK, round_counter, seq_topic, seq_number
 * `study_rounds` – id, user_id, exam_id, mode, size, round_no, queue (JSONB: Liste von
   `{qid, repeat}`), position, created_at, finished_at
 * `round_answers` – id, round_id, question_id, user_id, selected, correct, is_repeat,
@@ -84,7 +84,8 @@ Community-Antwort. Diskussion/Votes ändern ihn nicht, ein geändertes Abstimmer
 ## Karteikasten-Logik (`examaru/leitner.py`, rein funktional, gut testbar)
 
 * Neue Frage → Fach 1. Richtig → Fach + 1 (max. 5). Falsch → Fach 1.
-* Pro (Benutzer, Prüfung) ein Rundenzähler. Fällig, wenn
+* Pro (Benutzer, Prüfung) ein Rundenzähler, der bei **jeder** gestarteten Runde (alle Modi)
+  hochzählt. Fällig, wenn
   `round_no - last_round >= interval[box]`.
 * Rundenaufbau (Modus Karteikasten): fällige Karten, niedrigstes Fach zuerst, innerhalb
   des Fachs `times_wrong` absteigend, dann am längsten nicht gesehen; neue Karten max.
@@ -93,8 +94,13 @@ Community-Antwort. Diskussion/Votes ändern ihn nicht, ein geändertes Abstimmer
 * Falsche Antwort → Frage wird `repeat_wrong_after` Positionen später erneut eingereiht
   (max. `max_repeats_per_round`). Wiederholungen ändern das Fach nicht.
 * „Weiß ich“ → `hidden = true` (dauerhaft, pro Benutzer), einzeln/alle wieder einblendbar.
-* Modi: `leitner`, `wrong` (times_wrong > 0, meist falsche zuerst), `new`, `sequential`
-  (nach Topic/Nummer ab `seq_cursor`). Alle Modi aktualisieren den Kartenstand.
+* Modi: `leitner`, `wrong` (times_wrong > 0; zuletzt falsche zuerst, dann Fehlerquote), `new`,
+  `sequential` (nach Topic/Nummer ab `seq_topic/seq_number`, mit Umlauf). Alle Modi
+  aktualisieren den Kartenstand. Pro Benutzer und Prüfung nur eine offene Runde.
+* Ablauf einer Frage: Antwort speichern (`round_answers`) → Feedback anzeigen → „Weiter“
+  erhöht `position`. Die Karteikasten-Änderung passiert nur bei der ersten Antwort einer
+  Frage in der Runde. Eine `card_states`-Zeile mit `times_seen = 0` (nur ausgeblendet) gilt
+  als neu.
 * Archivierte und ausgeblendete Fragen kommen nie dran.
 
 ## Projektstruktur
@@ -149,7 +155,7 @@ cp .env.example .env   # anpassen
 3. [x] Datenmodell + Alembic-Migration
 4. [x] Import (Upsert, Hash, Archivierung, Partial, Bericht, Override-Schutz) + CLI + Tests
 5. [ ] Auth/Benutzer + Grundlayout
-6. [ ] Karteikasten-Logik + Runden-Service + Tests
+6. [x] Karteikasten-Logik + Runden-Service + Tests
 7. [ ] Lern-Oberfläche (Tastatur, Handy)
 8. [ ] Admin: Import-Upload, Berichte, Fragenliste/Filter, Korrektur, ausgeblendete Fragen
 9. [ ] Statistik
