@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# exaMaru – installation in a fresh Debian 12/13 LXC container (PostgreSQL + app).
+#
+# Run as root inside the container:
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/install.sh)"
+# or from a checkout:
+#   bash deploy/install.sh
+#
+# Optional environment variables:
+#   EXAMARU_REPO            git URL            (default: https://github.com/rocksandclouds/exaMaru.git)
+#   EXAMARU_REF             branch/tag         (default: main)
+#   EXAMARU_DIR             install directory  (default: /opt/examaru)
+#   EXAMARU_PORT            HTTP port          (default: 8000)
+#   EXAMARU_ADMIN_USER      first admin user   (default: admin)
+#   EXAMARU_ADMIN_PASSWORD  its password       (default: prompt, or random if no terminal)
+set -Eeuo pipefail
+
+REPO="${EXAMARU_REPO:-https://github.com/rocksandclouds/exaMaru.git}"
+REF="${EXAMARU_REF:-main}"
+APP_DIR="${EXAMARU_DIR:-/opt/examaru}"
+PORT="${EXAMARU_PORT:-8000}"
+ADMIN_USER="${EXAMARU_ADMIN_USER:-admin}"
+APP_USER="examaru"
+DB_NAME="examaru"
+DB_USER="examaru"
+CREDS_FILE="/root/examaru.creds"
+
+info() { echo -e "\e[1;34m[exaMaru]\e[0m $*"; }
+ok() { echo -e "\e[1;32m[ OK ]\e[0m $*"; }
+die() {
+  echo -e "\e[1;31m[FEHLER]\e[0m $*" >&2
+  exit 1
+}
+trap 'die "Abbruch in Zeile $LINENO: $BASH_COMMAND"' ERR
+
+[[ $EUID -eq 0 ]] || die "Bitte als root ausführen."
+# shellcheck source=/dev/null
+. /etc/os-release
+[[ "${ID:-}" == "debian" ]] || info "Achtung: getestet für Debian 12/13, gefunden: ${PRETTY_NAME:-unbekannt}"
+
+random_secret() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "${1:-32}"; }
+
+info "Installiere Systempakete …"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq postgresql python3 python3-venv python3-dev git curl ca-certificates sudo >/dev/null
+systemctl enable -q --now postgresql
+ok "Systempakete installiert"
+
+if ! id "$APP_USER" >/dev/null 2>&1; then
+  useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$APP_USER"
+fi
+
+info "Lade exaMaru ($REF) …"
+if [[ -d "$APP_DIR/.git" ]]; then
+  git -C "$APP_DIR" fetch -q origin "$REF"
+  git -C "$APP_DIR" checkout -q -B "$REF" FETCH_HEAD
+else
+  mkdir -p "$APP_DIR"
+  git clone -q --branch "$REF" "$REPO" "$APP_DIR"
+fi
+git config --system --add safe.directory "$APP_DIR" 2>/dev/null || true
+ok "Quellcode in $APP_DIR"
+
+info "Richte PostgreSQL ein …"
+DB_PASS=""
+if [[ -f "$APP_DIR/.env" ]]; then
+  info ".env existiert bereits – Datenbank-Zugang wird beibehalten"
+else
+  DB_PASS="$(random_secret 32)"
+  if sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DB_USER'" | grep -q 1; then
+    sudo -u postgres psql -qc "ALTER ROLE $DB_USER WITH LOGIN PASSWORD '$DB_PASS';"
+  else
+    sudo -u postgres psql -qc "CREATE ROLE $DB_USER WITH LOGIN PASSWORD '$DB_PASS';"
+  fi
+fi
+if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='$DB_NAME'" | grep -q 1; then
+  sudo -u postgres createdb -O "$DB_USER" -E UTF8 "$DB_NAME"
+fi
+ok "Datenbank $DB_NAME bereit"
+
+if [[ ! -f "$APP_DIR/.env" ]]; then
+  info "Schreibe $APP_DIR/.env …"
+  cat >"$APP_DIR/.env" <<EOF
+EXAMARU_DATABASE_URL=postgresql+psycopg://${DB_USER}:${DB_PASS}@localhost:5432/${DB_NAME}
+EXAMARU_SECRET_KEY=$(random_secret 64)
+EXAMARU_DATA_DIR=${APP_DIR}/data
+EXAMARU_COOKIE_SECURE=false
+EXAMARU_HOST=0.0.0.0
+EXAMARU_PORT=${PORT}
+EXAMARU_FORWARDED_ALLOW_IPS=127.0.0.1
+EXAMARU_BACKUP_DIR=/var/backups/examaru
+EXAMARU_BACKUP_KEEP_DAYS=5
+EOF
+fi
+chown root:"$APP_USER" "$APP_DIR/.env"
+chmod 640 "$APP_DIR/.env"
+mkdir -p "$APP_DIR/data/media"
+chown -R "$APP_USER:$APP_USER" "$APP_DIR/data"
+
+info "Installiere Python-Abhängigkeiten (venv) …"
+[[ -x "$APP_DIR/.venv/bin/python" ]] || python3 -m venv "$APP_DIR/.venv"
+"$APP_DIR/.venv/bin/pip" install -q --upgrade pip
+"$APP_DIR/.venv/bin/pip" install -q "$APP_DIR"
+ok "Python-Umgebung bereit"
+
+info "Datenbank-Migrationen …"
+(cd "$APP_DIR" && runuser -u "$APP_USER" -- "$APP_DIR/.venv/bin/alembic" upgrade head)
+ok "Schema aktuell"
+
+info "Richte Dienste ein …"
+install -m 644 "$APP_DIR/deploy/systemd/examaru.service" /etc/systemd/system/examaru.service
+install -m 644 "$APP_DIR/deploy/systemd/examaru-backup.service" /etc/systemd/system/examaru-backup.service
+install -m 644 "$APP_DIR/deploy/systemd/examaru-backup.timer" /etc/systemd/system/examaru-backup.timer
+install -m 755 "$APP_DIR/deploy/examaru-cli.sh" /usr/local/bin/examaru
+systemctl daemon-reload
+systemctl enable -q --now examaru.service
+systemctl enable -q --now examaru-backup.timer
+ok "Dienst examaru und tägliches Backup aktiv"
+
+# First admin (only if no user exists yet)
+USER_COUNT="$(sudo -u postgres psql -d "$DB_NAME" -tAc 'SELECT count(*) FROM users')"
+if [[ "${USER_COUNT// /}" == "0" ]]; then
+  ADMIN_PASS="${EXAMARU_ADMIN_PASSWORD:-}"
+  if [[ -z "$ADMIN_PASS" && -t 0 ]]; then
+    while true; do
+      read -rsp "Passwort für Admin '$ADMIN_USER' (mind. 8 Zeichen, leer = zufällig): " ADMIN_PASS
+      echo
+      [[ -z "$ADMIN_PASS" || ${#ADMIN_PASS} -ge 8 ]] && break
+      echo "Zu kurz."
+    done
+  fi
+  GENERATED=0
+  if [[ -z "$ADMIN_PASS" ]]; then
+    ADMIN_PASS="$(random_secret 16)"
+    GENERATED=1
+  fi
+  printf '%s\n' "$ADMIN_PASS" | /usr/local/bin/examaru user create "$ADMIN_USER" --admin --password-stdin
+  if [[ $GENERATED -eq 1 ]]; then
+    umask 077
+    printf 'exaMaru admin user: %s\nexaMaru admin password: %s\n' "$ADMIN_USER" "$ADMIN_PASS" >>"$CREDS_FILE"
+    info "Zufälliges Admin-Passwort gespeichert in $CREDS_FILE"
+  fi
+fi
+
+IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+ok "Fertig! exaMaru läuft auf http://${IP:-<container-ip>}:${PORT}"
+echo "   Fragen importieren:  examaru import '/pfad/SC-300 questions.json'"
+echo "   Update:              bash $APP_DIR/deploy/update.sh"
+echo "   Backup sofort:       systemctl start examaru-backup.service"

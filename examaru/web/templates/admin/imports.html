@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Import{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "admin/_nav.html" %}
+<div class="grid-2">
+<section class="card">
+  <h2>Fragen importieren</h2>
+  <form method="post" action="/admin/imports" enctype="multipart/form-data" class="stack" id="import-form">
+    <label>Scraper-Datei (<code>&lt;EXAM&gt; questions.json</code>)
+      <input type="file" name="file" accept=".json,application/json" required id="import-file">
+    </label>
+    <label>Prüfung (leer = aus Daten bzw. Dateiname)
+      <input name="exam_code" list="exam-codes" placeholder="z. B. SC-300" id="import-exam">
+      <datalist id="exam-codes">{% for e in exams %}<option value="{{ e.code }}">{% endfor %}</datalist>
+    </label>
+    <fieldset class="radios">
+      <legend>Dateiumfang</legend>
+      <label><input type="radio" name="partial" value="auto" checked> automatisch („partial“ im Dateinamen)</label>
+      <label><input type="radio" name="partial" value="no"> vollständig – fehlende Fragen archivieren</label>
+      <label><input type="radio" name="partial" value="yes"> partiell – nichts archivieren</label>
+    </fieldset>
+    <button class="btn btn-primary">Importieren</button>
+  </form>
+  <p class="small muted">Per CLI: <code>examaru import "SC-300 questions.json" [--partial]</code></p>
+</section>
+<section class="card">
+  <h2>Prüfungen</h2>
+  {% if exams %}
+  <table class="table">
+    <thead><tr><th>Code</th><th>Anzeigename</th></tr></thead>
+    <tbody>
+    {% for e in exams %}
+    <tr><td>{{ e.code }}</td><td>
+      <form method="post" action="/admin/exams/{{ e.id }}" class="inline-form">
+        <input name="name" value="{{ e.name or '' }}" placeholder="{{ e.label }}">
+        <button class="btn small">Speichern</button>
+      </form>
+    </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">Noch keine Prüfungen.</p>{% endif %}
+</section>
+</div>
+<section class="card">
+  <h2>Bisherige Importe</h2>
+  {% if imports %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Zeit</th><th>Prüfung</th><th>Datei</th><th class="num">neu</th><th class="num">geänd.</th><th class="num">unver.</th><th class="num">archiv.</th><th class="num">zu prüfen</th><th class="num">Fehler</th></tr></thead>
+    <tbody>
+    {% for i in imports %}
+    <tr>
+      <td><a href="/admin/imports/{{ i.id }}">{{ i.started_at|dt }}</a></td>
+      <td>{{ i.exam.code if i.exam else '–' }}</td>
+      <td class="clip">{{ i.filename }}{% if i.is_partial %} <span class="tag">partiell</span>{% endif %} <span class="muted small">{{ i.source }}{% if i.user %} · {{ i.user.username }}{% endif %}</span></td>
+      <td class="num">{{ i.count_new }}</td><td class="num">{{ i.count_changed }}</td><td class="num">{{ i.count_unchanged }}</td>
+      <td class="num">{{ i.count_archived }}</td><td class="num">{{ i.count_needs_review }}</td>
+      <td class="num {{ 'bad' if i.count_errors }}">{{ i.count_errors }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="muted">Noch keine Importe.</p>{% endif %}
+</section>
+{% endblock %}

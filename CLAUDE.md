@@ -1,0 +1,188 @@
+# CLAUDE.md – exaMaru
+
+Leitfaden für Claude-Code-Sitzungen. **Bei Änderungen an Architektur, Datenmodell oder
+Konventionen diese Datei mit aktualisieren.**
+
+## Was ist exaMaru?
+
+Selbst gehostete Web-App zum Lernen von Prüfungsfragen (IT-Zertifizierungen) nach dem
+Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
+[arvind88765/examtopics-scraper](https://github.com/arvind88765/examtopics-scraper)
+(`<EXAM> questions.json`). Betrieb im Heimnetz auf Proxmox, **ein** LXC-Container
+(Debian 12/13) mit PostgreSQL + App, kein Docker.
+
+## Architektur-Entscheidungen
+
+| Thema | Entscheidung | Grund |
+|---|---|---|
+| Container | App + PostgreSQL in **einem** LXC (Wunsch Nutzer, analog PVE Community Scripts) | einfache Installation; DB-URL bleibt konfigurierbar, Trennung später möglich |
+| Deployment | `deploy/install.sh` (git clone nach `/opt/examaru`, venv, `.env`, systemd), `update.sh`, `backup.sh`/`restore.sh`, Wrapper `/usr/local/bin/examaru` (läuft als User `examaru`); Entwurf für PVE Community Scripts unter `deploy/community-scripts/` (braucht GitHub-Releases) | siehe `docs/INSTALL.md` |
+| Backend | Python ≥ 3.11, FastAPI, SQLAlchemy 2 (sync), Alembic, psycopg 3 | Debian 12 hat 3.11 |
+| Oberfläche | Serverseitig: Jinja2 + eigenes CSS + **eine** JS-Datei (`static/app.js`) für Tastenkürzel. Kein Build, kein CDN | wenig bewegliche Teile |
+| Benutzer | Mehrbenutzerfähig, Login Pflicht (argon2-Hash, signiertes Session-Cookie), Rolle `is_admin` | Lernstand pro Person |
+| CSRF | Session-Cookie `SameSite=Lax` + Prüfung von `Origin`/`Referer` bei POST | genügt fürs Heimnetz, kein Token-Handling in Formularen |
+| Reverse Proxy | nicht Teil der App; uvicorn mit `--proxy-headers`, `EXAMARU_COOKIE_SECURE` | Nutzer baut NGINX/Traefik selbst |
+| Konfiguration | `.env` / Umgebungsvariablen mit Präfix `EXAMARU_` (`examaru/config.py`) | keine Geheimnisse im Repo |
+| Karteikasten | **rundenbasiert**, 5 Fächer, Intervalle in Runden `1,2,4,8,16` (ENV), Rundengröße 20 | Wunsch Nutzer |
+| Bilder | Nachladen per CLI/Admin aus der Original-URL, Ablage in `EXAMARU_DATA_DIR/media` | Scraper liefert nur Text |
+| Backup | `pg_dump -Fc` per systemd-Timer, Aufbewahrung `EXAMARU_BACKUP_KEEP_DAYS` (Default 5) | Nutzer sichert zusätzlich per PVE |
+
+## Datenaufbereitung (`examaru/parsing.py`)
+
+* Fragetext: `Show Suggested Answer` am Ende entfernen, danach die angehängte
+  Optionsliste (`A. … B. …`) abschneiden.
+* Diskussion: jeder Kommentar wird beim **ersten** `upvoted N times` abgeschnitten
+  (dahinter folgen eingebettete Antworten, die der Scraper zusätzlich als eigene
+  Einträge liefert). `Selected Answer: XY` wird als Auswahl erkannt (Buchstaben sortiert,
+  nur gültige Optionen, ohne Duplikate).
+* Anzahl zu wählender Antworten: aus `(Choose two.)`, `Select three` usw.
+* Antwort-Ermittlung:
+  * **Mehrfachauswahl** (Choose ≥2 oder häufigste Diskussionsauswahl hat >1 Buchstaben):
+    häufigste `Selected Answer`-Menge (bei bekannter Anzahl nur Mengen dieser Größe);
+    Konsens = Stimmen dieser Menge / alle Auswahl-Stimmen. Fallback: Top-N aus
+    `vote_counts` (Scraper zählt Buchstaben einzeln!), dann `most_voted`.
+  * **Einfachauswahl**: `vote_counts` (Konsens = Max/Summe), Fallback Diskussionsauswahl,
+    dann `most_voted`, dann Buchstabe aus `community_answer`.
+  * Gleichstand: alphabetisch erste Menge, Konsens entsprechend niedrig.
+* Fragetyp `kind`: `single`, `multi`, `flashcard` (keine Optionen **oder** keine Antwort
+  ermittelbar → Selbstbewertung).
+* Prüfungscode: aus `question_no` (`Exam SC-300 topic 1 question 7 discussion`), sonst
+  URL (`…-exam-sc-300-topic-…`), sonst Dateiname. Partielle Dateien: kein festes
+  Namensformat → Häkchen/`--partial`; Vorbelegung, wenn der Dateiname „partial“ enthält.
+
+## Datenmodell (`examaru/models.py`)
+
+* `users` – id, username (unique), password_hash, is_admin, created_at, last_login_at
+* `exams` – id, code (unique, z. B. `SC-300`), vendor (aus URL, z. B. `microsoft`), name
+* `questions` – id, exam_id, **url (unique, fachlicher Schlüssel)**, topic, number,
+  question_no, text, options (JSONB `{"A": "…"}`), kind, choose_count,
+  community_answer (Buchstaben, z. B. `BD`, oder NULL), community_consensus (0..1 / NULL),
+  answer_basis (`discussion`/`vote_counts`/`most_voted`/`community_answer`),
+  community_answer_raw, most_voted, vote_counts (JSONB), discussion (JSONB-Liste
+  `{text, upvotes, selected}`), selection_counts (JSONB), **content_hash**,
+  is_archived, archived_at, needs_review, review_reason, created_at, updated_at,
+  last_import_id, images_status, images_checked_at
+* `answer_overrides` – question_id (PK), answer (Buchstaben) **oder** answer_text
+  (Lernkarten), note, user_id, created_at, updated_at. **Wird vom Import nie geschrieben.**
+* `question_images` – id, question_id, role (`question`/`answer`), position, source_url,
+  file_name, content_type
+* `imports` – id, exam_id, filename, is_partial, user_id, started_at, counts
+  (new/changed/unchanged/archived/reactivated/errors), details (JSONB)
+* `card_states` – (user_id, question_id) PK, box 1–5, last_round, times_seen,
+  times_correct, times_wrong, last_result, last_answered_at, hidden, hidden_at.
+  Keine Zeile = „neu“.
+* `user_exam_progress` – (user_id, exam_id) PK, round_counter, seq_topic, seq_number
+* `study_rounds` – id, user_id, exam_id, mode, size, round_no, queue (JSONB: Liste von
+  `{qid, repeat}`), position, created_at, finished_at
+* `round_answers` – id, round_id, question_id, user_id, selected, correct, is_repeat,
+  answered_at (Statistik)
+
+**Content-Hash** = SHA-256 über normalisierten Fragetext + Optionen + ermittelte
+Community-Antwort. Diskussion/Votes ändern ihn nicht, ein geändertes Abstimmergebnis
+(andere Antwort) schon. Ändert sich der Hash bei einer Frage mit Override →
+`needs_review = true`.
+
+## Karteikasten-Logik (`examaru/leitner.py`, rein funktional, gut testbar)
+
+* Neue Frage → Fach 1. Richtig → Fach + 1 (max. 5). Falsch → Fach 1.
+* Pro (Benutzer, Prüfung) ein Rundenzähler, der bei **jeder** gestarteten Runde (alle Modi)
+  hochzählt. Fällig, wenn
+  `round_no - last_round >= interval[box]`.
+* Rundenaufbau (Modus Karteikasten): fällige Karten, niedrigstes Fach zuerst, innerhalb
+  des Fachs `times_wrong` absteigend, dann am längsten nicht gesehen; neue Karten max.
+  `new_card_ratio` der Runde (auffüllen, falls nicht genug fällig); Rest mit bald
+  fälligen Karten auffüllen.
+* Falsche Antwort → Frage wird `repeat_wrong_after` Positionen später erneut eingereiht
+  (max. `max_repeats_per_round`). Wiederholungen ändern das Fach nicht.
+* „Weiß ich“ → `hidden = true` (dauerhaft, pro Benutzer), einzeln/alle wieder einblendbar.
+* Modi: `leitner`, `wrong` (times_wrong > 0; zuletzt falsche zuerst, dann Fehlerquote), `new`,
+  `sequential` (nach Topic/Nummer ab `seq_topic/seq_number`, mit Umlauf). Alle Modi
+  aktualisieren den Kartenstand. Pro Benutzer und Prüfung nur eine offene Runde.
+* Ablauf einer Frage: Antwort speichern (`round_answers`) → Feedback anzeigen → „Weiter“
+  erhöht `position`. Die Karteikasten-Änderung passiert nur bei der ersten Antwort einer
+  Frage in der Runde. Eine `card_states`-Zeile mit `times_seen = 0` (nur ausgeblendet) gilt
+  als neu.
+* Archivierte und ausgeblendete Fragen kommen nie dran.
+
+## Projektstruktur
+
+```
+examaru/
+  config.py      Settings (ENV)
+  db.py          Engine/Session
+  models.py      SQLAlchemy-Modelle
+  parsing.py     Aufbereitung der Scraper-JSON + Antwort-Ermittlung (rein)
+  importer.py    Import/Upsert/Archivierung/Bericht
+  leitner.py     Karteikasten-Logik (rein)
+  study.py       Runden-Service (DB)
+  images.py      Bilder nachladen
+  auth.py        Passwort-Hashing, Benutzer
+  stats.py       Statistiken
+  cli.py         CLI `examaru …`
+  web/
+    app.py       App-Factory (Middleware, Router) – `examaru.web.app:app`
+    common.py    Templates, render(), Abhängigkeiten (get_db, current_user, admin_user),
+                 Origin-Check. Routen importieren NUR hieraus (sonst Zirkelimport!)
+    routes_*.py  auth / study (Lernen, Ausgeblendet, Statistik, Medien) / admin
+    templates/   Jinja2 (admin/ für Verwaltung), static/ (app.css, app.js)
+alembic/         Migrationen
+deploy/          install.sh, update.sh, backup.sh, systemd-Units, Community-Script-Entwurf
+tests/           pytest
+```
+
+## Bilder nachladen (`examaru/images.py`)
+
+* Lädt die Original-URL, sucht `<img>` in `.question-body`; Bilder in `.question-answer`,
+  `.correct-answer(-box)` → Rolle `answer`, sonst `question`. Ablage als
+  `<sha256[:40]>.<ext>` in `EXAMARU_DATA_DIR/media`, Auslieferung nur mit Login über `/media/…`.
+* Status pro Frage `images_status` (NULL = offen, `ok`, `none`, `error`) → fortsetzbar.
+* Web: ein Hintergrund-Thread pro Prozess (`images.job`) → uvicorn mit **einem** Worker
+  betreiben. CLI: `examaru images fetch`.
+* Anti-Bot-Seiten werden erkannt (wie im Scraper) und als Fehler markiert.
+
+## Konventionen
+
+* Code, Bezeichner, Kommentare: **Englisch**. Oberfläche, `CLAUDE.md`, Doku: **Deutsch**.
+* Fachlogik (Parsing, Leitner) als reine Funktionen ohne DB, damit gut testbar.
+* Jede Schemaänderung = neue Alembic-Migration (`alembic revision --autogenerate -m …`),
+  nie bestehende Migrationen ändern, sobald sie veröffentlicht sind.
+* Tests: `pytest`; DB-Tests brauchen PostgreSQL, URL über `EXAMARU_TEST_DATABASE_URL`
+  (Default `postgresql+psycopg://examaru:examaru@localhost:5432/examaru_test`). Ohne
+  erreichbare DB werden DB-Tests übersprungen.
+* Kein Docker, keine Frontend-Build-Kette, keine CDNs.
+* Python-Code muss mit 3.11 laufen (Debian 12).
+* Commit nach jedem abgeschlossenen Schritt.
+
+## Offene Punkte / Ideen
+
+* Community-Scripts-Entwurf ist ungetestet (keine PVE-Umgebung in der Cloud-Sitzung);
+  `install.sh` ebenfalls nur per shellcheck/Teiltests geprüft (Backup-Skript lokal getestet).
+* Bild-Nachlader gegen echte ExamTopics-Seiten nicht getestet (Host in der Sitzung gesperrt);
+  Selektoren stammen aus dem Scraper-Quellcode, Tests nutzen nachgebautes HTML.
+* GitHub-Releases/Versionierung einführen, sobald Community-Scripts angestrebt werden.
+
+## Entwicklung
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+cp .env.example .env   # anpassen
+.venv/bin/alembic upgrade head
+.venv/bin/examaru user create admin --admin
+.venv/bin/uvicorn examaru.web.app:app --reload
+.venv/bin/pytest
+.venv/bin/pyflakes examaru tests && .venv/bin/shellcheck deploy/*.sh   # shellcheck: pip install shellcheck-py
+```
+
+## Umsetzungsplan / Stand
+
+1. [x] Projektgerüst, Konfiguration, CLAUDE.md
+2. [x] Parsing + Antwort-Ermittlung + Tests
+3. [x] Datenmodell + Alembic-Migration
+4. [x] Import (Upsert, Hash, Archivierung, Partial, Bericht, Override-Schutz) + CLI + Tests
+5. [x] Auth/Benutzer + Grundlayout
+6. [x] Karteikasten-Logik + Runden-Service + Tests
+7. [x] Lern-Oberfläche (Tastatur, Handy)
+8. [x] Admin: Import-Upload, Berichte, Fragenliste/Filter, Korrektur, ausgeblendete Fragen
+9. [x] Statistik
+10. [x] Bilder nachladen
+11. [x] Deployment: install/update/backup, systemd, Community-Script-Entwurf, Doku

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Lernen{% endblock %}
+{% block content %}
+<h1>Lernen</h1>
+{% if not overviews %}
+<div class="card">
+  <p>Noch keine Fragen vorhanden.</p>
+  {% if user.is_admin %}<p><a class="btn btn-primary" href="/admin/imports">Fragen importieren</a></p>
+  {% else %}<p class="muted">Ein Administrator muss zuerst Fragen importieren.</p>{% endif %}
+</div>
+{% endif %}
+<div class="exam-list">
+{% for ov in overviews %}
+  <section class="card exam-card">
+    <header class="exam-head">
+      <div>
+        <h2>{{ ov.exam.label }}</h2>
+        <p class="muted small">{{ ov.total }} Fragen · {{ ov.new }} neu · {{ ov.due }} fällig · {{ ov.hidden }} ausgeblendet · {{ ov.rounds }} Runden</p>
+      </div>
+      <div class="mastery" title="Anteil in Fach 4–5 oder ausgeblendet">{{ (ov.mastered_ratio * 100)|round|int }} %</div>
+    </header>
+    <div class="boxbar" aria-label="Verteilung auf die Fächer">
+      {% set parts = [('neu', ov.new, 'b0')] %}
+      {% for n in ov.boxes %}{% set _ = parts.append(('Fach ' ~ loop.index, n, 'b' ~ loop.index)) %}{% endfor %}
+      {% set _ = parts.append(('ausgeblendet', ov.hidden, 'bh')) %}
+      {% for label, n, cls in parts if n %}
+      <span class="seg {{ cls }}" style="flex-grow: {{ n }}" title="{{ label }}: {{ n }}">{{ n }}</span>
+      {% endfor %}
+    </div>
+    <div class="legend small"><span class="dot b0"></span>neu {% for n in ov.boxes %}<span class="dot b{{ loop.index }}"></span>F{{ loop.index }}: {{ n }} {% endfor %}<span class="dot bh"></span>ausgebl.</div>
+    {% if ov.active_round_id %}
+    <p><a class="btn btn-primary" href="/study/{{ ov.active_round_id }}">Runde fortsetzen ({{ ov.active_round_pos }})</a></p>
+    {% endif %}
+    <form method="post" action="/study/start" class="start-form">
+      <input type="hidden" name="exam_id" value="{{ ov.exam.id }}">
+      <label>Modus
+        <select name="mode">
+          {% for key, label in MODES.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Fragen
+        <input type="number" name="size" min="1" max="200" value="{{ settings.default_round_size }}" inputmode="numeric">
+      </label>
+      <button class="btn {{ '' if ov.active_round_id else 'btn-primary' }}" type="submit">Neue Runde</button>
+    </form>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

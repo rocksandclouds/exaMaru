@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Benutzer{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "admin/_nav.html" %}
+<div class="grid-2">
+<section class="card">
+  <h2>Benutzer</h2>
+  <ul class="plain users">
+  {% for u in users %}
+    <li>
+      <strong>{{ u.username }}</strong>
+      {% if u.is_admin %}<span class="tag tag-info">Admin</span>{% endif %}
+      {% if not u.is_active %}<span class="tag tag-warn">deaktiviert</span>{% endif %}
+      <span class="small muted">letzter Login {{ u.last_login_at|dt }}</span>
+      {% if u.id != user.id %}
+      <div class="row-actions">
+        <form method="post" action="/admin/users/{{ u.id }}"><input type="hidden" name="action" value="toggle_admin"><button class="btn small">{{ 'Admin entziehen' if u.is_admin else 'zum Admin machen' }}</button></form>
+        <form method="post" action="/admin/users/{{ u.id }}"><input type="hidden" name="action" value="toggle_active"><button class="btn small">{{ 'deaktivieren' if u.is_active else 'aktivieren' }}</button></form>
+        <form method="post" action="/admin/users/{{ u.id }}" class="inline-form"><input type="hidden" name="action" value="password"><input type="password" name="password" placeholder="neues Passwort" minlength="8" required autocomplete="new-password"><button class="btn small">setzen</button></form>
+      </div>
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+<section class="card">
+  <h2>Benutzer anlegen</h2>
+  <form method="post" action="/admin/users" class="stack">
+    <label>Benutzername <input name="username" required autocapitalize="none" autocomplete="off"></label>
+    <label>Passwort <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
+    <label class="check"><input type="checkbox" name="is_admin" value="1"> Administrator</label>
+    <button class="btn btn-primary">Anlegen</button>
+  </form>
+</section>
+</div>
+{% endblock %}

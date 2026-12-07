@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# exaMaru – update: backup, fetch code, install dependencies, migrate, restart.
+#   bash /opt/examaru/deploy/update.sh            # newest commit of the current branch
+#   EXAMARU_REF=v0.2.0 bash /opt/examaru/deploy/update.sh
+set -Eeuo pipefail
+APP_DIR="${EXAMARU_DIR:-/opt/examaru}"
+REF="${EXAMARU_REF:-$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)}"
+
+info() { echo -e "\e[1;34m[exaMaru]\e[0m $*"; }
+trap 'echo -e "\e[1;31m[FEHLER]\e[0m Abbruch in Zeile $LINENO: $BASH_COMMAND" >&2' ERR
+[[ $EUID -eq 0 ]] || { echo "Bitte als root ausführen." >&2; exit 1; }
+
+info "Backup vor dem Update …"
+bash "$APP_DIR/deploy/backup.sh"
+
+OLD="$(git -C "$APP_DIR" rev-parse --short HEAD)"
+info "Hole Code ($REF) …"
+git -C "$APP_DIR" fetch -q --tags origin "$REF"
+git -C "$APP_DIR" checkout -q -B "$REF" FETCH_HEAD 2>/dev/null || git -C "$APP_DIR" checkout -q "$REF"
+NEW="$(git -C "$APP_DIR" rev-parse --short HEAD)"
+info "Version $OLD → $NEW"
+
+info "Abhängigkeiten …"
+"$APP_DIR/.venv/bin/pip" install -q "$APP_DIR"
+
+info "Migrationen …"
+(cd "$APP_DIR" && runuser -u examaru -- "$APP_DIR/.venv/bin/alembic" upgrade head)
+
+info "Aktualisiere systemd-Units und CLI …"
+install -m 644 "$APP_DIR"/deploy/systemd/examaru*.service "$APP_DIR"/deploy/systemd/examaru*.timer /etc/systemd/system/
+install -m 755 "$APP_DIR/deploy/examaru-cli.sh" /usr/local/bin/examaru
+systemctl daemon-reload
+systemctl restart examaru.service
+sleep 2
+if systemctl is-active --quiet examaru.service; then
+  info "Fertig – Dienst läuft."
+else
+  echo "Dienst startet nicht: journalctl -u examaru -n 50" >&2
+  exit 1
+fi

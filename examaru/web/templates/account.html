@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Konto{% endblock %}
+{% block content %}
+<h1>Konto: {{ user.username }}</h1>
+<div class="grid-2">
+  <section class="card">
+    <h2>Passwort ändern</h2>
+    <form method="post" action="/account/password" class="stack">
+      <label>Aktuelles Passwort <input type="password" name="current" autocomplete="current-password" required></label>
+      <label>Neues Passwort <input type="password" name="new" autocomplete="new-password" minlength="8" required></label>
+      <label>Wiederholen <input type="password" name="repeat" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn btn-primary">Speichern</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Abmelden</h2>
+    <p class="muted">Rolle: {{ 'Administrator' if user.is_admin else 'Lernende:r' }} · letzter Login {{ user.last_login_at|dt }}</p>
+    <form method="post" action="/logout"><button class="btn">Abmelden</button></form>
+    <h2>Tastenkürzel beim Lernen</h2>
+    <ul class="keys">
+      <li><kbd>A</kbd>–<kbd>F</kbd> Antwort wählen</li>
+      <li><kbd>Enter</kbd> prüfen / weiter / Antwort zeigen</li>
+      <li><kbd>K</kbd> „Weiß ich“ – Frage ausblenden</li>
+      <li><kbd>J</kbd> / <kbd>N</kbd> Lernkarte gewusst / nicht gewusst</li>
+    </ul>
+  </section>
+</div>
+{% endblock %}

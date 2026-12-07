@@ -1,0 +1,59 @@
+{% macro answer_info(q, disputed, settings) -%}
+<div class="answer-info">
+  {% if q.effective_answer or (q.override and q.override.answer_text) %}
+    {% if q.effective_answer %}
+    <p class="answer-line">Richtige Antwort: <strong class="letters">{{ q.effective_answer }}</strong></p>
+    {% endif %}
+    {% if q.override and q.override.answer_text %}
+    <div class="answer-text">{{ q.override.answer_text }}</div>
+    {% endif %}
+  {% else %}
+    <p class="answer-line muted">Keine Antwort ermittelbar – siehe Diskussion und Original.</p>
+  {% endif %}
+  <p class="source small">
+    {% if q.answer_source == 'override' %}
+      <span class="tag tag-override">Quelle: Korrektur</span>
+      {% if q.community_answer and q.community_answer != q.effective_answer %}<span class="muted">Community: {{ q.community_answer }} ({{ q.community_consensus|pct }})</span>{% endif %}
+    {% elif q.answer_source == 'community' %}
+      <span class="tag">Quelle: Community</span>
+      <span>Konsens {{ q.community_consensus|pct }}</span>
+    {% endif %}
+  </p>
+  {% if q.override and q.override.note %}
+  <p class="note small"><strong>Notiz:</strong> {{ q.override.note }}</p>
+  {% endif %}
+  {% if disputed and q.answer_source != 'override' %}
+  <p class="warn small">⚠ Umstrittene Frage: nur {{ q.community_consensus|pct }} Konsens in der Community. Antwort mit Vorsicht genießen.</p>
+  {% endif %}
+  <p class="small"><a href="{{ q.url }}" target="_blank" rel="noopener noreferrer">Original-Diskussion öffnen ↗</a></p>
+</div>
+{%- endmacro %}
+
+{% macro discussion_block(discussion, open=False) -%}
+{% if discussion %}
+<details class="discussion" {% if open %}open{% endif %}>
+  <summary>Diskussion ({{ discussion|length }} Kommentare, nach Upvotes)</summary>
+  <ol class="comments">
+  {% for c in discussion %}
+    <li>
+      <div class="comment-meta small">
+        <span class="upvotes" title="Upvotes">▲ {{ c.upvotes }}</span>
+        {% if c.selected %}<span class="tag">Gewählt: {{ c.selected }}</span>{% endif %}
+      </div>
+      <div class="comment-text">{{ c.text }}</div>
+    </li>
+  {% endfor %}
+  </ol>
+</details>
+{% endif %}
+{%- endmacro %}
+
+{% macro images(list) -%}
+{% if list %}
+<div class="q-images">
+  {% for img in list %}
+  <a href="/media/{{ img.file_name }}" target="_blank"><img src="/media/{{ img.file_name }}" alt="Abbildung {{ loop.index }}" loading="lazy"></a>
+  {% endfor %}
+</div>
+{% endif %}
+{%- endmacro %}

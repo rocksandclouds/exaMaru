@@ -1,0 +1,7 @@
+[Unit]
+Description=exaMaru backup (pg_dump + images)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash /opt/examaru/deploy/backup.sh

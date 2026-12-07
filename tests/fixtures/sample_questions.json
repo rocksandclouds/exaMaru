@@ -1,0 +1,43 @@
+[
+  {
+    "url": "https://www.examtopics.com/discussions/microsoft/view/1001-exam-sc-300-topic-1-question-1-discussion/",
+    "question_no": "Exam SC-300 topic 1 question 1 discussion",
+    "question": "Users cannot reset their own passwords. A. True B. False Show Suggested Answer",
+    "options": {"A": "True", "B": "False"},
+    "discussion": [
+      "Selected Answer: A Users need SSPR to be enabled. upvoted 6 times",
+      "Selected Answer: B SSPR is enabled by default for admins. upvoted 1 times",
+      "Plain comment without a selection upvoted 2 times",
+      "Selected Answer: B Answer is False upvoted 2 times"
+    ],
+    "vote_counts": {"A": 4, "B": 6},
+    "most_voted": "B",
+    "community_answer": "B. False"
+  },
+  {
+    "url": "https://www.examtopics.com/discussions/microsoft/view/1002-exam-sc-300-topic-1-question-2-discussion/",
+    "question_no": "Exam SC-300 topic 1 question 2 discussion",
+    "question": "Which two settings are required? (Choose two.) A. Conditional Access B. Named locations C. Identity Protection D. Access reviews Show Suggested Answer",
+    "options": {"A": "Conditional Access", "B": "Named locations", "C": "Identity Protection", "D": "Access reviews"},
+    "discussion": [
+      "Everywhere answer is AD upvoted 6 times",
+      "Selected Answer: AD Both are needed. upvoted 1 times",
+      "Selected Answer: DA AD is correct. upvoted 3 times replyuser 1 year ago I agree upvoted 2 times ...",
+      "I agree upvoted 2 times",
+      "Selected Answer: AB I think B. upvoted 1 times"
+    ],
+    "vote_counts": {"A": 3, "D": 2, "B": 1},
+    "most_voted": "A",
+    "community_answer": "A. Conditional Access"
+  },
+  {
+    "url": "https://www.examtopics.com/discussions/microsoft/view/1003-exam-sc-300-topic-2-question-5-discussion/",
+    "question_no": "Exam SC-300 topic 2 question 5 discussion",
+    "question": "HOTSPOT - Match the roles to their permissions. Show Suggested Answer",
+    "options": {},
+    "discussion": ["A2,B1,C3,D4 upvoted 1 times"],
+    "vote_counts": {},
+    "most_voted": "",
+    "community_answer": "Not available"
+  }
+]

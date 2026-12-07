@@ -1,0 +1,319 @@
+"""Fetch question/answer images from the original ExamTopics pages.
+
+The scraper only stores text. Exhibits, hotspot and drag & drop solutions are
+images on the original page, so we load the page again, collect the image URLs
+and store the files under ``EXAMARU_DATA_DIR/media``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import mimetypes
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+from bs4 import BeautifulSoup
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from examaru.config import Settings, get_settings
+from examaru.models import Exam, Question, QuestionImage, utcnow
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+ANSWER_SELECTORS = ".question-answer, .correct-answer-box, .correct-answer, .answer-description"
+_BLOCK_MARKERS = (
+    "checking your browser", "verify you are human", "please complete the security check",
+    "g-recaptcha-response", "hcaptcha", "cf-chl", "access denied",
+)
+_EXT_BY_TYPE = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
+                "image/bmp": "bmp", "image/svg+xml": "svg"}
+
+
+class FetchError(Exception):
+    pass
+
+
+def is_blocked(html: str) -> bool:
+    text = (html or "").lower()
+    return any(marker in text for marker in _BLOCK_MARKERS)
+
+
+def _usable(src: str | None) -> bool:
+    if not src:
+        return False
+    src = src.strip()
+    if src.startswith("data:"):
+        return False
+    path = urlsplit(src).path.lower()
+    return "/assets/" not in path and not path.endswith((".svg", ".ico"))
+
+
+def extract_image_urls(html: str, page_url: str) -> list[tuple[str, str]]:
+    """Returns [(role, absolute_url), ...] with role 'question' or 'answer'."""
+    soup = BeautifulSoup(html, "html.parser")
+    body = soup.select_one(".question-body") or soup.select_one(".discussion-header-container")
+    if body is None:
+        return []
+    result: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    answer_imgs = {id(img) for box in body.select(ANSWER_SELECTORS) for img in box.find_all("img")}
+    for img in body.find_all("img"):
+        src = img.get("data-src") or img.get("src")
+        if not _usable(src):
+            continue
+        url = urljoin(page_url, src.strip())
+        if url in seen:
+            continue
+        seen.add(url)
+        result.append(("answer" if id(img) in answer_imgs else "question", url))
+    return result
+
+
+def _request(client: httpx.Client, url: str, settings: Settings, attempts: int = 3) -> httpx.Response:
+    last: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            resp = client.get(url)
+            if resp.status_code in (429, 503) and attempt < attempts - 1:
+                wait = resp.headers.get("retry-after")
+                time.sleep(min(float(wait), 120.0) if wait and wait.isdigit()
+                           else settings.image_fetch_delay_seconds * (attempt + 2))
+                continue
+            resp.raise_for_status()
+            return resp
+        except httpx.HTTPError as exc:
+            last = exc
+            if attempt < attempts - 1:
+                time.sleep(settings.image_fetch_delay_seconds * (attempt + 1))
+    raise FetchError(f"{url}: {last}")
+
+
+def _store_image(resp: httpx.Response, settings: Settings) -> tuple[str, str]:
+    content = resp.content
+    if len(content) > MAX_IMAGE_BYTES:
+        raise FetchError("Bild zu groß")
+    ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if not ctype.startswith("image/"):
+        guessed = mimetypes.guess_type(str(resp.url))[0] or ""
+        if not guessed.startswith("image/"):
+            raise FetchError(f"kein Bild ({ctype or 'unbekannter Typ'})")
+        ctype = guessed
+    ext = _EXT_BY_TYPE.get(ctype) or (mimetypes.guess_extension(ctype) or ".img").lstrip(".")
+    name = f"{hashlib.sha256(content).hexdigest()[:40]}.{ext}"
+    settings.media_dir.mkdir(parents=True, exist_ok=True)
+    path = settings.media_dir / name
+    if not path.exists():
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_bytes(content)
+        tmp.replace(path)
+    return name, ctype
+
+
+def fetch_for_question(session: Session, question: Question, client: httpx.Client,
+                       settings: Settings | None = None) -> str:
+    """Fetch images of one question. Returns the new images_status."""
+    settings = settings or get_settings()
+    try:
+        page = _request(client, question.url, settings)
+        if is_blocked(page.text):
+            raise FetchError("von Anti-Bot-Schutz blockiert")
+        found = extract_image_urls(page.text, str(page.url))
+        stored: list[QuestionImage] = []
+        positions = {"question": 0, "answer": 0}
+        for role, url in found:
+            time.sleep(settings.image_fetch_delay_seconds / 4)
+            name, ctype = _store_image(_request(client, url, settings), settings)
+            stored.append(QuestionImage(role=role, position=positions[role], source_url=url,
+                                        file_name=name, content_type=ctype))
+            positions[role] += 1
+    except FetchError as exc:
+        question.images_status = "error"
+        question.images_error = str(exc)[:1000]
+        question.images_checked_at = utcnow()
+        return "error"
+    question.images.clear()
+    session.flush()
+    question.images.extend(stored)
+    question.images_status = "ok" if stored else "none"
+    question.images_error = None
+    question.images_checked_at = utcnow()
+    return question.images_status
+
+
+def select_pending(session: Session, exam_id: int | None, retry_errors: bool, force: bool,
+                   limit: int | None) -> list[int]:
+    stmt = select(Question.id).where(Question.is_archived.is_(False))
+    if exam_id:
+        stmt = stmt.where(Question.exam_id == exam_id)
+    if not force:
+        cond = [Question.images_status.is_(None)]
+        if retry_errors:
+            cond.append(Question.images_status == "error")
+        stmt = stmt.where(or_(*cond))
+    stmt = stmt.order_by(Question.exam_id, Question.topic, Question.number, Question.id)
+    if limit:
+        stmt = stmt.limit(limit)
+    return list(session.scalars(stmt))
+
+
+def make_client(settings: Settings | None = None, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    settings = settings or get_settings()
+    return httpx.Client(
+        headers={
+            "User-Agent": settings.image_fetch_user_agent,
+            "Accept": "text/html,application/xhtml+xml,image/avif,image/webp,image/*,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+        timeout=settings.image_fetch_timeout_seconds,
+        follow_redirects=True,
+        transport=transport,
+    )
+
+
+@dataclass
+class FetchProgress:
+    total: int = 0
+    done: int = 0
+    ok: int = 0
+    none: int = 0
+    error: int = 0
+    current: str = ""
+    last_error: str = ""
+    running: bool = False
+    stopped: bool = False
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    exam_label: str = "alle Prüfungen"
+    errors: list[str] = field(default_factory=list)
+
+
+def run_fetch(
+    session_factory: Callable[[], Session],
+    exam_id: int | None = None,
+    retry_errors: bool = False,
+    force: bool = False,
+    limit: int | None = None,
+    progress: FetchProgress | None = None,
+    stop: threading.Event | None = None,
+    client: httpx.Client | None = None,
+    settings: Settings | None = None,
+    on_step: Callable[[FetchProgress], None] | None = None,
+) -> FetchProgress:
+    settings = settings or get_settings()
+    progress = progress or FetchProgress()
+    progress.running, progress.started_at = True, utcnow()
+    own_client = client is None
+    client = client or make_client(settings)
+    try:
+        with session_factory() as session:
+            ids = select_pending(session, exam_id, retry_errors, force, limit)
+        progress.total = len(ids)
+        for i, qid in enumerate(ids):
+            if stop is not None and stop.is_set():
+                progress.stopped = True
+                break
+            if i:
+                time.sleep(settings.image_fetch_delay_seconds)
+            with session_factory() as session:
+                question = session.get(Question, qid)
+                if question is None:
+                    continue
+                progress.current = f"{question.sort_label} ({question.url})"
+                status = fetch_for_question(session, question, client, settings)
+                if status == "error":
+                    progress.last_error = f"{question.sort_label}: {question.images_error}"
+                    progress.errors = (progress.errors + [progress.last_error])[-20:]
+                session.commit()
+            setattr(progress, status, getattr(progress, status) + 1)
+            progress.done += 1
+            if on_step:
+                on_step(progress)
+    finally:
+        if own_client:
+            client.close()
+        progress.running = False
+        progress.current = ""
+        progress.finished_at = utcnow()
+    return progress
+
+
+# ------------------------------------------------------------ background job (web)
+
+
+class ImageFetchJob:
+    """One background fetch at a time inside the web process."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self.progress = FetchProgress()
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, session_factory: Callable[[], Session], exam: Exam | None,
+              retry_errors: bool, force: bool) -> bool:
+        with self._lock:
+            if self.running:
+                return False
+            self._stop.clear()
+            self.progress = FetchProgress(exam_label=exam.label if exam else "alle Prüfungen")
+            self._thread = threading.Thread(
+                target=self._run,
+                args=(session_factory, exam.id if exam else None, retry_errors, force),
+                name="examaru-image-fetch",
+                daemon=True,
+            )
+            self._thread.start()
+            return True
+
+    def _run(self, session_factory, exam_id, retry_errors, force) -> None:
+        try:
+            run_fetch(session_factory, exam_id=exam_id, retry_errors=retry_errors, force=force,
+                      progress=self.progress, stop=self._stop)
+        except Exception as exc:  # pragma: no cover - logged into progress for the UI
+            self.progress.last_error = f"Abbruch: {exc}"
+            self.progress.running = False
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+job = ImageFetchJob()
+
+
+def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: int | None) -> int:
+    from examaru.db import get_sessionmaker
+
+    factory = get_sessionmaker()
+    exam_id = None
+    if exam:
+        with factory() as session:
+            found = session.scalar(select(Exam).where(Exam.code.ilike(exam)))
+            if found is None:
+                print(f"Prüfung '{exam}' nicht gefunden")
+                return 1
+            exam_id = found.id
+
+    def report(p: FetchProgress) -> None:
+        print(f"[{p.done}/{p.total}] ok={p.ok} ohne Bilder={p.none} Fehler={p.error}"
+              + (f"  – {p.last_error}" if p.last_error and p.error else ""), flush=True)
+        p.last_error = ""
+
+    stop = threading.Event()
+    try:
+        progress = run_fetch(factory, exam_id=exam_id, retry_errors=retry_errors, force=force,
+                             limit=limit, stop=stop, on_step=report)
+    except KeyboardInterrupt:
+        print("abgebrochen")
+        return 130
+    print(f"Fertig: {progress.done} geprüft, {progress.ok} mit Bildern, {progress.none} ohne, "
+          f"{progress.error} Fehler")
+    return 0 if not progress.error else 2
