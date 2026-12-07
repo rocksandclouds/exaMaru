@@ -16,7 +16,7 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 | Thema | Entscheidung | Grund |
 |---|---|---|
 | Container | App + PostgreSQL in **einem** LXC (Wunsch Nutzer, analog PVE Community Scripts) | einfache Installation; DB-URL bleibt konfigurierbar, Trennung später möglich |
-| Deployment | `deploy/install.sh` (git clone nach `/opt/examaru`, venv, `.env`, systemd), `update.sh`, `backup.sh`/`restore.sh`, Wrapper `/usr/local/bin/examaru` (läuft als User `examaru`); Entwurf für PVE Community Scripts unter `deploy/community-scripts/` (braucht GitHub-Releases) | siehe `docs/INSTALL.md` |
+| Deployment | **`deploy/pve/examaru-lxc.sh` auf dem PVE-Host** legt den LXC an (pveam/pct, unprivilegiert, nesting=1), kopiert den Code (`git archive HEAD` aus lokalem Checkout, sonst git clone im CT) und ruft im CT `deploy/install.sh` auf (venv, `.env`, systemd; `EXAMARU_SKIP_FETCH=1` = vorhandenen Code nutzen); `update <CTID>` analog, `update.sh`, `backup.sh`/`restore.sh`, Wrapper `/usr/local/bin/examaru` (läuft als User `examaru`); Entwurf für PVE Community Scripts unter `deploy/community-scripts/` (braucht GitHub-Releases) | siehe `docs/INSTALL.md` |
 | Backend | Python ≥ 3.11, FastAPI, SQLAlchemy 2 (sync), Alembic, psycopg 3 | Debian 12 hat 3.11 |
 | Oberfläche | Serverseitig: Jinja2 + eigenes CSS + **eine** JS-Datei (`static/app.js`) für Tastenkürzel. Kein Build, kein CDN | wenig bewegliche Teile |
 | Benutzer | Mehrbenutzerfähig, Login Pflicht (argon2-Hash, signiertes Session-Cookie), Rolle `is_admin` | Lernstand pro Person |
@@ -155,8 +155,10 @@ tests/           pytest
 
 ## Offene Punkte / Ideen
 
-* Community-Scripts-Entwurf ist ungetestet (keine PVE-Umgebung in der Cloud-Sitzung);
-  `install.sh` ebenfalls nur per shellcheck/Teiltests geprüft (Backup-Skript lokal getestet).
+* Community-Scripts-Entwurf und `examaru-lxc.sh` sind nicht auf echtem PVE getestet
+  (keine PVE-Umgebung in der Cloud-Sitzung); `examaru-lxc.sh` wird in
+  `tests/test_deploy_pve.py` gegen Stub-Befehle (`pct`, `pveam`, …) getestet,
+  `install.sh` nur per shellcheck (Backup-Skript lokal getestet).
 * Bild-Nachlader gegen echte ExamTopics-Seiten nicht getestet (Host in der Sitzung gesperrt);
   Selektoren stammen aus dem Scraper-Quellcode, Tests nutzen nachgebautes HTML.
 * GitHub-Releases/Versionierung einführen, sobald Community-Scripts angestrebt werden.

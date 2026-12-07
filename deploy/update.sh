@@ -2,9 +2,10 @@
 # exaMaru – update: backup, fetch code, install dependencies, migrate, restart.
 #   bash /opt/examaru/deploy/update.sh            # newest commit of the current branch
 #   EXAMARU_REF=v0.2.0 bash /opt/examaru/deploy/update.sh
+#   EXAMARU_SKIP_FETCH=1 …   code was already replaced (deploy/pve/examaru-lxc.sh update)
 set -Eeuo pipefail
 APP_DIR="${EXAMARU_DIR:-/opt/examaru}"
-REF="${EXAMARU_REF:-$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)}"
+SKIP_FETCH="${EXAMARU_SKIP_FETCH:-0}"
 
 info() { echo -e "\e[1;34m[exaMaru]\e[0m $*"; }
 trap 'echo -e "\e[1;31m[FEHLER]\e[0m Abbruch in Zeile $LINENO: $BASH_COMMAND" >&2' ERR
@@ -13,12 +14,17 @@ trap 'echo -e "\e[1;31m[FEHLER]\e[0m Abbruch in Zeile $LINENO: $BASH_COMMAND" >&
 info "Backup vor dem Update …"
 bash "$APP_DIR/deploy/backup.sh"
 
-OLD="$(git -C "$APP_DIR" rev-parse --short HEAD)"
-info "Hole Code ($REF) …"
-git -C "$APP_DIR" fetch -q --tags origin "$REF"
-git -C "$APP_DIR" checkout -q -B "$REF" FETCH_HEAD 2>/dev/null || git -C "$APP_DIR" checkout -q "$REF"
-NEW="$(git -C "$APP_DIR" rev-parse --short HEAD)"
-info "Version $OLD → $NEW"
+if [[ "$SKIP_FETCH" == "1" ]]; then
+  info "Verwende bereits eingespielten Code ($(cat "$APP_DIR/.examaru-version" 2>/dev/null || echo unbekannt))"
+else
+  REF="${EXAMARU_REF:-$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)}"
+  OLD="$(git -C "$APP_DIR" rev-parse --short HEAD)"
+  info "Hole Code ($REF) …"
+  git -C "$APP_DIR" fetch -q --tags origin "$REF"
+  git -C "$APP_DIR" checkout -q -B "$REF" FETCH_HEAD 2>/dev/null || git -C "$APP_DIR" checkout -q "$REF"
+  NEW="$(git -C "$APP_DIR" rev-parse --short HEAD)"
+  info "Version $OLD → $NEW"
+fi
 
 info "Abhängigkeiten …"
 "$APP_DIR/.venv/bin/pip" install -q "$APP_DIR"

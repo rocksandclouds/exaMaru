@@ -21,14 +21,17 @@ LXC-Container (Debian 12/13) mit PostgreSQL, ohne Docker.
 * **Bedienung** per Tastatur (A–F, Enter, K, J/N) und gut auf dem Handy.
 * **Mehrere Benutzer** mit Login, eigenem Lernstand und Admin-Rolle.
 * **Statistik** pro Prüfung und **Nachladen der Bilder** aus den Original-Seiten.
-* **Betrieb:** Alembic-Migrationen, Install-, Update-, Backup- und Restore-Skripte.
+* **Betrieb:** Alembic-Migrationen, Host-Skript, das den Proxmox-LXC anlegt, dazu Install-, Update-, Backup- und Restore-Skripte.
 
 ## Installation
 
-Siehe **[docs/INSTALL.md](docs/INSTALL.md)**. Kurzfassung (im Debian-LXC als root):
+Siehe **[docs/INSTALL.md](docs/INSTALL.md)**. Kurzfassung (auf dem **Proxmox-Host** als root):
+Das Skript legt den LXC-Container an und installiert exaMaru darin, wie bei den PVE Community Scripts.
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/install.sh)"
+git clone https://github.com/rocksandclouds/exaMaru.git /root/exaMaru
+bash /root/exaMaru/deploy/pve/examaru-lxc.sh            # Installation (fragt Einstellungen ab)
+bash /root/exaMaru/deploy/pve/examaru-lxc.sh update 120 # Update von Container 120
 ```
 
 ## Entwicklung

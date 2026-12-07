@@ -1,29 +1,75 @@
 # exaMaru – Installation & Betrieb
 
 exaMaru läuft mit PostgreSQL und der App zusammen in **einem** LXC-Container
-(Debian 12 oder 13), ohne Docker.
+(Debian 12 oder 13), ohne Docker. Den Container legt ein Skript auf dem Proxmox-Host an.
 
-## 1. Container anlegen (Proxmox)
+## 1. Installation per Host-Skript (empfohlen)
 
-Einen unprivilegierten Debian-12/13-LXC anlegen, z. B. mit 1 vCPU, 1 GB RAM und 4 GB Disk.
-Netzwerk per DHCP oder statisch. Danach in der Container-Konsole als `root` weitermachen.
-
-> Später soll es ein Skript für die
-> [PVE Community Scripts](https://community-scripts.github.io/ProxmoxVE/) geben. Der Entwurf
-> liegt unter `deploy/community-scripts/`. Bis zur Aufnahme dort gilt der Weg in dieser
-> Anleitung.
-
-## 2. Installieren
+Das Skript `deploy/pve/examaru-lxc.sh` läuft **auf dem Proxmox-Host** und funktioniert wie
+die [PVE Community Scripts](https://community-scripts.github.io/ProxmoxVE/). Es legt den
+LXC an und installiert exaMaru darin.
 
 ```bash
-apt-get update && apt-get install -y curl
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/install.sh)"
+# auf dem Proxmox-Host als root
+git clone https://github.com/rocksandclouds/exaMaru.git /root/exaMaru
+bash /root/exaMaru/deploy/pve/examaru-lxc.sh
 ```
 
-Ist das Repository privat, zuerst klonen (z. B. mit einem Deploy-Key oder Token) und dann
-lokal ausführen:
+Ablauf:
+
+1. Das Skript zeigt die **Standard-Einstellungen** an: nächste freie CT-ID, 1 CPU, 1024 MB
+   RAM, 512 MB Swap, 4 GB Disk auf dem ersten passenden Storage, Debian 12, `vmbr0`, DHCP,
+   Port 8000. Mit `e` (erweitert) lässt sich jeder Wert einzeln ändern: ID, Hostname,
+   Debian 12/13, Ressourcen, Storage, Bridge, statische IP und Gateway, VLAN, DNS,
+   Autostart, SSH-Key, Port, Admin-Name.
+2. Es fragt das Root-Passwort des Containers ab (leer = nur Konsole bzw. `pct enter`) und
+   das Passwort für den exaMaru-Admin (leer = zufällig).
+3. Es lädt bei Bedarf das Debian-Template (`pveam`), erzeugt einen **unprivilegierten**
+   Container mit `nesting=1`, `onboot=1` und dem Tag `examaru` und startet ihn.
+4. Es spielt den Code ein und führt im Container `deploy/install.sh` aus (siehe Abschnitt 2).
+5. Am Ende zeigt es URL und Zugangsdaten an.
+
+**Woher kommt der Code?**
+
+* Startest du das Skript aus einem **Checkout auf dem Host** (wie oben), wird dessen
+  committeter Stand (`git archive HEAD`) in den Container kopiert. Das funktioniert auch
+  mit einem privaten Repository: Der Container braucht keine GitHub-Zugangsdaten.
+* Ohne Checkout (z. B. per `curl … | bash`, nur bei öffentlichem Repository) klont der
+  Container `EXAMARU_REPO` bzw. `EXAMARU_REF`. Erzwingen lässt sich die Quelle mit
+  `EXAMARU_SOURCE=local|git`.
+
+**Unbeaufsichtigt** (ohne Rückfragen, Werte per Umgebungsvariable):
 
 ```bash
+EXAMARU_DEFAULTS=1 CTID=120 CT_OS_VERSION=13 CT_IP=192.168.1.50/24 CT_GW=192.168.1.1 \
+  CT_VLAN=20 CT_STORAGE=local-lvm EXAMARU_ADMIN_PASSWORD='geheim123' \
+  bash /root/exaMaru/deploy/pve/examaru-lxc.sh
+```
+
+Alle Variablen stehen im Kopf des Skripts. Das Admin-Passwort wird als Datei in den
+Container übertragen und taucht nicht in Prozesslisten auf.
+
+**Update vom Host aus:**
+
+```bash
+cd /root/exaMaru && git pull
+bash deploy/pve/examaru-lxc.sh update 120
+```
+
+Das Update sichert zuerst die Datenbank, ersetzt dann den Code im Container (`.env`,
+`.venv` und `data/` bleiben erhalten) und führt `deploy/update.sh` aus (Abhängigkeiten,
+Migrationen, Neustart).
+
+> Ein Entwurf für die Aufnahme in die PVE Community Scripts selbst liegt unter
+> `deploy/community-scripts/`.
+
+## 2. Installation in einem vorhandenen Container
+
+Hast du den Debian-12/13-LXC selbst angelegt, führst du `deploy/install.sh` direkt im
+Container als root aus. Das Host-Skript macht intern genau das.
+
+```bash
+apt-get update && apt-get install -y git
 git clone https://github.com/rocksandclouds/exaMaru.git /opt/examaru
 bash /opt/examaru/deploy/install.sh
 ```
@@ -41,8 +87,9 @@ Das Skript erledigt Folgendes:
 * fragt nach dem Passwort für den ersten Admin `admin`. Ohne Terminal wird ein zufälliges
   Passwort erzeugt und in `/root/examaru.creds` gespeichert.
 
-Variablen für eine unbeaufsichtigte Installation: `EXAMARU_REF`, `EXAMARU_PORT`,
-`EXAMARU_ADMIN_USER`, `EXAMARU_ADMIN_PASSWORD`, `EXAMARU_REPO`.
+Variablen: `EXAMARU_REF`, `EXAMARU_PORT`, `EXAMARU_ADMIN_USER`, `EXAMARU_ADMIN_PASSWORD`,
+`EXAMARU_ADMIN_PASSWORD_FILE`, `EXAMARU_REPO`, `EXAMARU_SKIP_FETCH=1` (vorhandenen Code in
+`/opt/examaru` verwenden).
 
 Danach ist die App unter `http://<container-ip>:8000` erreichbar.
 
@@ -126,6 +173,10 @@ http:
 ```
 
 ## 6. Update
+
+Vom Proxmox-Host aus (empfohlen, siehe Abschnitt 1): `bash deploy/pve/examaru-lxc.sh update <CTID>`.
+
+Im Container (nur bei Installation per `git clone` im Container):
 
 ```bash
 bash /opt/examaru/deploy/update.sh                 # neuester Stand des aktuellen Branches
