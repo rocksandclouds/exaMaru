@@ -41,7 +41,17 @@ trap 'die "Abbruch in Zeile $LINENO: $BASH_COMMAND"' ERR
 . /etc/os-release
 [[ "${ID:-}" == "debian" ]] || info "Achtung: getestet für Debian 12/13, gefunden: ${PRETTY_NAME:-unbekannt}"
 
-random_secret() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "${1:-32}"; }
+random_secret() {
+  local s
+  s="$(head -c 96 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9')"
+  echo "${s:0:${1:-32}}"
+}
+
+# LXC templates often ship without a configured locale; PostgreSQL would then create
+# its cluster as SQL_ASCII. C.UTF-8 is always available on Debian.
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+# sudo -u postgres keeps the working directory; avoid "could not change directory".
+cd /
 
 info "Installiere Systempakete …"
 export DEBIAN_FRONTEND=noninteractive
@@ -82,7 +92,9 @@ else
   fi
 fi
 if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='$DB_NAME'" | grep -q 1; then
-  sudo -u postgres createdb -O "$DB_USER" -E UTF8 "$DB_NAME"
+  # template0 + explicit locale: works even if the cluster was created as SQL_ASCII
+  sudo -u postgres createdb -O "$DB_USER" -E UTF8 -T template0 \
+    --lc-collate=C.UTF-8 --lc-ctype=C.UTF-8 "$DB_NAME"
 fi
 ok "Datenbank $DB_NAME bereit"
 

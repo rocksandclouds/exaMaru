@@ -264,3 +264,9 @@ Nach Änderungen: `systemctl restart examaru`.
 * Status: `systemctl status examaru`. Health-Check: `curl http://localhost:8000/healthz`
 * 403 „Ungültige Herkunft der Anfrage“: Der Reverse Proxy reicht den `Host`-Header nicht
   durch.
+* Installation im Container abgebrochen (z. B. bei der Datenbank): Container entfernen
+  und den Einzeiler erneut ausführen:
+
+  ```bash
+  pct stop <CTID>; pct destroy <CTID>
+  ```

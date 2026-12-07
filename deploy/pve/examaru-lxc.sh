@@ -121,9 +121,10 @@ prepare_code() {
       fi
       die "Download fehlgeschlagen (Ref '${EXAMARU_REF}' und Token prüfen)."
     fi
+    # Read the whole listing (no early-closing reader: with pipefail a SIGPIPE in
+    # tar would trip the ERR trap).
     local top
-    top="$(tar -tzf "$tarball" | head -n1)"
-    top="${top%%/*}"
+    top="$(tar -tzf "$tarball" | sed -n '1{s|/.*||;p}')"
     tar -xzf "$tarball" -C "$work" --strip-components=1
     rm -f "$tarball"
     CODE_VERSION="${EXAMARU_REF}@${top##*-}"
@@ -339,7 +340,7 @@ update_from_host() {
   local ctid="${1:-}"
   [[ "$ctid" =~ ^[0-9]+$ ]] || die "Aufruf: … update <CTID>"
   pct status "$ctid" >/dev/null 2>&1 || die "Container $ctid existiert nicht."
-  pct status "$ctid" | grep -q running || pct start "$ctid"
+  [[ "$(pct status "$ctid")" == *running* ]] || pct start "$ctid"
   pct exec "$ctid" -- test -f "$APP_DIR/deploy/update.sh" || die "Keine ${APP}-Installation in Container $ctid."
   msg_info "Sichere Datenbank …"
   pct exec "$ctid" -- bash "$APP_DIR/deploy/backup.sh" >/dev/null
