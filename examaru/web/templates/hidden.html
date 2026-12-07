@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Ausgeblendet{% endblock %}
+{% block content %}
+<h1>Ausgeblendete Fragen</h1>
+<p class="muted">Mit „Weiß ich“ ausgeblendete Fragen kommen beim Lernen nicht mehr dran.</p>
+<form method="get" class="filters">
+  <select name="exam" onchange="this.form.submit()">
+    <option value="">Alle Prüfungen</option>
+    {% for e in exams %}<option value="{{ e.id }}" {% if exam_id == e.id %}selected{% endif %}>{{ e.label }}</option>{% endfor %}
+  </select>
+  <noscript><button class="btn">Filtern</button></noscript>
+</form>
+{% if rows %}
+<form method="post" action="/hidden/unhide-all" class="inline" onsubmit="return confirm('Alle {{ rows|length }} Fragen wieder einblenden?')">
+  <input type="hidden" name="exam_id" value="{{ exam_id or '' }}">
+  <button class="btn">Alle {{ rows|length }} wieder einblenden</button>
+</form>
+<ul class="qlist">
+  {% for q, s in rows %}
+  <li class="card qrow">
+    <div>
+      <div class="small muted">{{ q.exam.code }} · {{ q.sort_label }} · ausgeblendet {{ s.hidden_at|dt }}{% if q.is_archived %} · archiviert{% endif %}</div>
+      <div class="clamp">{{ q.text }}</div>
+    </div>
+    <form method="post" action="/hidden/{{ q.id }}/unhide"><button class="btn small">Einblenden</button></form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="card"><p>Keine ausgeblendeten Fragen.</p></div>
+{% endif %}
+{% endblock %}

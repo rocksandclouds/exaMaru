@@ -1,0 +1,189 @@
+import json
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from examaru.auth import create_user
+from examaru.models import AnswerOverride, CardState, Question, StudyRound
+
+FIXTURE = Path(__file__).parent / "fixtures" / "sample_questions.json"
+
+
+@pytest.fixture
+def client(db):
+    from examaru.web.app import app
+
+    create_user(db, "admin", "adminpass1", is_admin=True)
+    create_user(db, "learner", "learnpass1")
+    db.commit()
+    return TestClient(app)
+
+
+def login(client, name="admin", pw="adminpass1"):
+    r = client.post("/login", data={"username": name, "password": pw, "next": "/"},
+                    follow_redirects=False)
+    assert r.status_code == 303, r.text
+    return client
+
+
+def upload(client, content=None, filename="SC-300 questions.json", **form):
+    content = content if content is not None else FIXTURE.read_bytes()
+    return client.post("/admin/imports", files={"file": (filename, content, "application/json")},
+                       data=form, follow_redirects=False)
+
+
+def test_requires_login(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    r = client.get("/stats", follow_redirects=False)
+    assert r.headers["location"] == "/login?next=/stats"
+    assert client.get("/login").status_code == 200
+
+
+def test_wrong_password(client):
+    r = client.post("/login", data={"username": "admin", "password": "nope"})
+    assert r.status_code == 401
+    assert "falsch" in r.text
+
+
+def test_cross_site_post_rejected(client):
+    login(client)
+    r = client.post("/logout", headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = client.post("/logout", headers={"origin": "http://testserver"}, follow_redirects=False)
+    assert r.status_code == 303
+
+
+def test_admin_only(client):
+    login(client, "learner", "learnpass1")
+    assert client.get("/admin/questions").status_code == 403
+    assert upload(client).status_code == 403
+
+
+def test_upload_and_report(client, db):
+    login(client)
+    r = upload(client)
+    assert r.status_code == 303
+    report = client.get(r.headers["location"])
+    assert "Importbericht" in report.text
+    assert db.query(Question).count() == 3
+    r = upload(client, b"not json")
+    assert r.status_code == 303
+    assert "fehlgeschlagen" in client.get("/admin/imports").text
+
+
+def test_admin_question_list_filters_and_override(client, db):
+    login(client)
+    upload(client)
+    q = db.query(Question).filter_by(number=1).one()
+    assert "Users cannot reset" in client.get("/admin/questions").text
+    assert client.get("/admin/questions?f=override").text.count("qrow") == 0
+    r = client.post(f"/admin/questions/{q.id}/override",
+                    data={"opt": ["A"], "note": "Microsoft Docs", "back": ""}, follow_redirects=False)
+    assert r.status_code == 303
+    db.expire_all()
+    assert q.override.answer == "A" and q.override.note == "Microsoft Docs"
+    assert client.get("/admin/questions?f=override").text.count("qrow") == 1
+    detail = client.get(f"/admin/questions/{q.id}")
+    assert "Quelle: Korrektur" in detail.text
+    client.post(f"/admin/questions/{q.id}/override/delete", data={"back": ""})
+    db.expire_all()
+    assert db.get(Question, q.id).override is None
+
+
+def test_needs_review_flow(client, db):
+    login(client)
+    upload(client)
+    q = db.query(Question).filter_by(number=1).one()
+    q.override = AnswerOverride(answer="A")
+    db.commit()
+    recs = json.loads(FIXTURE.read_text())
+    recs[0]["vote_counts"] = {"A": 1, "B": 0}
+    upload(client, json.dumps(recs).encode())
+    assert "zu prüfen" in client.get("/admin/questions?f=review").text
+    client.post(f"/admin/questions/{q.id}/reviewed", data={"back": ""})
+    db.expire_all()
+    assert not db.get(Question, q.id).needs_review
+
+
+def _form_value(html, name):
+    m = re.search(rf'name="{name}" value="([^"]+)"', html)
+    return m.group(1) if m else None
+
+
+def test_full_study_round(client, db):
+    login(client)
+    upload(client)
+    exam_id = db.query(Question).first().exam_id
+    assert "Neue Runde" in client.get("/").text
+    r = client.post("/study/start", data={"exam_id": exam_id, "mode": "sequential", "size": 3},
+                    follow_redirects=False)
+    rid = int(r.headers["location"].rsplit("/", 1)[1])
+    page = client.get(f"/study/{rid}").text
+    assert "Users cannot reset" in page and 'data-letter="A"' in page
+    qid = _form_value(page, "qid")
+    page = client.post(f"/study/{rid}/answer", data={"qid": qid, "opt": "A"}).text
+    assert "Leider falsch" in page and "Richtige Antwort" in page
+    assert "Konsens 60 %" in page
+    # double "next" must advance only once
+    client.post(f"/study/{rid}/next", data={"pos": 0})
+    page = client.post(f"/study/{rid}/next", data={"pos": 0}).text
+    assert "Wähle 2" in page
+    qid = _form_value(page, "qid")
+    page = client.post(f"/study/{rid}/answer", data={"qid": qid, "opt": ["A", "D"]}).text
+    assert "Richtig!" in page
+    client.post(f"/study/{rid}/next", data={"pos": 1})
+    page = client.get(f"/study/{rid}").text
+    assert "Antwort zeigen" in page  # hotspot flashcard
+    page = client.get(f"/study/{rid}?reveal=1").text
+    assert "Gewusst" in page and "A2,B1,C3,D4" in page
+    qid = _form_value(page, "qid")
+    client.post(f"/study/{rid}/self", data={"qid": qid, "knew": 1})
+    client.post(f"/study/{rid}/next", data={"pos": 2})
+    page = client.get(f"/study/{rid}").text
+    # wrong answer of question 1 is repeated in the same round
+    assert "Wiederholung" in page
+    qid = _form_value(page, "qid")
+    page = client.post(f"/study/{rid}/known", data={"qid": qid}).text
+    assert "Runde beendet" in page
+    assert db.query(CardState).filter_by(hidden=True).count() == 1
+    assert "Ausgeblendete Fragen" in client.get("/hidden").text
+    client.post("/hidden/unhide-all", data={"exam_id": ""})
+    db.expire_all()
+    assert db.query(CardState).filter_by(hidden=True).count() == 0
+    stats = client.get(f"/stats?exam={exam_id}").text
+    assert "Trefferquote" in stats
+
+
+def test_other_users_round_is_not_accessible(client, db):
+    login(client)
+    upload(client)
+    exam_id = db.query(Question).first().exam_id
+    client.post("/study/start", data={"exam_id": exam_id, "mode": "leitner", "size": 5})
+    rid = db.query(StudyRound).one().id
+    other = TestClient(client.app)
+    login(other, "learner", "learnpass1")
+    assert other.get(f"/study/{rid}").status_code == 404
+
+
+def test_admin_users_and_password(client, db):
+    login(client)
+    client.post("/admin/users", data={"username": "neo", "password": "matrix123"})
+    assert "neo" in client.get("/admin/users").text
+    r = client.post("/account/password", data={"current": "adminpass1", "new": "newpass123",
+                                               "repeat": "newpass123"})
+    assert "Passwort geändert" in r.text
+    client.post("/logout")
+    login(client, "admin", "newpass123")
+
+
+def test_images_page(client):
+    login(client)
+    upload(client)
+    assert "Bilder nachladen" in client.get("/admin/images").text
+
+
+def test_healthz(client):
+    assert client.get("/healthz").json()["status"] == "ok"

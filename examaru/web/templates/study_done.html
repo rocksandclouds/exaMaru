@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Runde beendet{% endblock %}
+{% block content %}
+<div class="card done">
+  <h1>Runde beendet 🎉</h1>
+  <p class="muted">{{ exam.label }} · {{ MODES[rnd.mode] }} · Runde {{ rnd.round_no }}</p>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-value">{{ summary.total }}</span><span class="kpi-label">Fragen</span></div>
+    <div class="kpi ok"><span class="kpi-value">{{ summary.correct }}</span><span class="kpi-label">richtig</span></div>
+    <div class="kpi bad"><span class="kpi-value">{{ summary.wrong }}</span><span class="kpi-label">falsch</span></div>
+    <div class="kpi"><span class="kpi-value">{{ summary.known }}</span><span class="kpi-label">„Weiß ich“</span></div>
+  </div>
+  <form method="post" action="/study/start" class="start-form" data-key="enter">
+    <input type="hidden" name="exam_id" value="{{ exam.id }}">
+    <input type="hidden" name="mode" value="{{ rnd.mode }}">
+    <input type="hidden" name="size" value="{{ rnd.size }}">
+    <button class="btn btn-primary" type="submit" autofocus>Nächste Runde <kbd>Enter</kbd></button>
+    <a class="btn" href="/">Übersicht</a>
+  </form>
+</div>
+{% endblock %}

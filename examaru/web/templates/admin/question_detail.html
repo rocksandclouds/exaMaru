@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_macros.html" import answer_info, discussion_block, images %}
+{% block title %}Frage {{ q.sort_label }}{% endblock %}
+{% block content %}
+<p><a href="{{ back }}">← zurück zur Liste</a></p>
+<h1>{{ q.exam.code }} · {{ q.sort_label }}</h1>
+<div class="tags small">
+  <span class="tag">{{ {'single': 'Einfachauswahl', 'multi': 'Mehrfachauswahl', 'flashcard': 'Lernkarte'}[q.kind] }}</span>
+  {% if q.is_archived %}<span class="tag">archiviert {{ q.archived_at|dt }}</span>{% endif %}
+  {% if q.needs_review %}<span class="tag tag-warn">zu prüfen</span>{% endif %}
+  {% if disputed %}<span class="tag tag-warn">umstritten</span>{% endif %}
+  <span class="tag">Basis: {{ q.answer_basis or '–' }}</span>
+</div>
+{% if q.needs_review %}
+<div class="flash flash-error">
+  <strong>Zu prüfen:</strong> {{ q.review_reason }}. Bitte kontrollieren, ob die Korrektur noch stimmt.
+  <form method="post" action="/admin/questions/{{ q.id }}/reviewed" class="inline">
+    <input type="hidden" name="back" value="{{ back }}">
+    <button class="btn small">Korrektur passt – als geprüft markieren</button>
+  </form>
+</div>
+{% endif %}
+<article class="card question">
+  <p class="q-text">{{ q.text }}</p>
+  {{ images(q.images|selectattr('role', 'equalto', 'question')|list) }}
+  {% if q.options %}
+  <div class="options readonly">
+    {% for letter, text in q.options.items() %}
+    <div class="option {{ 'is-correct' if letter in (q.effective_answer or '') }}"><span class="letter">{{ letter }}</span><span class="opt-text">{{ text }}</span></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</article>
+<div class="grid-2">
+  <section class="card">
+    <h2>Wirksame Antwort</h2>
+    {{ answer_info(q, disputed, settings) }}
+    {{ images(q.images|selectattr('role', 'equalto', 'answer')|list) }}
+    <h3>Community-Daten</h3>
+    <table class="table small">
+      <tr><th>Ermittelte Antwort</th><td>{{ q.community_answer or '–' }} ({{ q.community_consensus|pct }})</td></tr>
+      <tr><th>Auswahl in Diskussion</th><td>{% for k, v in q.selection_counts.items() %}{{ k }}: {{ v }}{% if not loop.last %}, {% endif %}{% else %}–{% endfor %}</td></tr>
+      <tr><th>vote_counts</th><td>{% for k, v in q.vote_counts.items() %}{{ k }}: {{ v }}{% if not loop.last %}, {% endif %}{% else %}–{% endfor %}</td></tr>
+      <tr><th>most_voted</th><td>{{ q.most_voted or '–' }}</td></tr>
+      <tr><th>community_answer</th><td>{{ q.community_answer_raw or '–' }}</td></tr>
+      <tr><th>Zuletzt geändert</th><td>{{ q.content_changed_at|dt }}</td></tr>
+    </table>
+  </section>
+  <section class="card">
+    <h2>Korrektur {% if q.override %}<span class="muted small">({{ q.override.updated_at|dt }}{% if q.override.user %}, {{ q.override.user.username }}{% endif %})</span>{% endif %}</h2>
+    <form method="post" action="/admin/questions/{{ q.id }}/override" class="stack">
+      <input type="hidden" name="back" value="{{ back }}">
+      {% if q.options %}
+      <fieldset class="letters-pick">
+        <legend>Richtige Antwort(en)</legend>
+        {% set current = (q.override.answer if q.override and q.override.answer else q.community_answer) or '' %}
+        {% for letter in q.options %}
+        <label class="pill"><input type="checkbox" name="opt" value="{{ letter }}" {% if letter in current %}checked{% endif %}> {{ letter }}</label>
+        {% endfor %}
+      </fieldset>
+      {% endif %}
+      <label>Antworttext {% if q.options %}(optional){% else %}(für Lernkarten, z. B. Hotspot-Lösung){% endif %}
+        <textarea name="answer_text" rows="3">{{ q.override.answer_text if q.override and q.override.answer_text else '' }}</textarea>
+      </label>
+      <label>Notiz / Begründung (optional)
+        <textarea name="note" rows="3">{{ q.override.note if q.override and q.override.note else '' }}</textarea>
+      </label>
+      <button class="btn btn-primary">Korrektur speichern</button>
+    </form>
+    {% if q.override %}
+    <form method="post" action="/admin/questions/{{ q.id }}/override/delete" onsubmit="return confirm('Korrektur entfernen?')">
+      <input type="hidden" name="back" value="{{ back }}">
+      <button class="btn btn-bad small">Korrektur entfernen</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{{ discussion_block(discussion, open=True) }}
+<p class="small muted">URL: <a href="{{ q.url }}" target="_blank" rel="noopener noreferrer">{{ q.url }}</a> · Hash {{ q.content_hash[:12] }} · Bilder: {{ q.images_status or 'nicht geprüft' }}</p>
+{% endblock %}

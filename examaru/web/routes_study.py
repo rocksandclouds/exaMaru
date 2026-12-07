@@ -1,0 +1,266 @@
+"""Dashboard, study rounds, hidden questions, statistics, media."""
+
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from examaru.config import get_settings
+from examaru.leitner import MODES
+from examaru.models import CardState, Exam, Question, QuestionImage, StudyRound, User, utcnow
+from examaru.stats import exam_overviews, exam_stats
+from examaru.study import (
+    StudyError,
+    advance,
+    answer_at_position,
+    current_item,
+    mark_known,
+    round_summary,
+    self_rate,
+    set_hidden,
+    start_round,
+    submit_answer,
+    unhide_all,
+)
+from examaru.web.common import current_user, flash, get_db, redirect, render
+
+router = APIRouter()
+
+
+@router.get("/")
+def dashboard(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    overviews = exam_overviews(db, user.id)
+    return render(request, "dashboard.html", {"overviews": overviews})
+
+
+@router.post("/study/start")
+def study_start(
+    request: Request,
+    exam_id: int = Form(...),
+    mode: str = Form("leitner"),
+    size: int = Form(20),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if db.get(Exam, exam_id) is None:
+        raise HTTPException(404)
+    try:
+        rnd = start_round(db, user.id, exam_id, mode, size)
+    except StudyError as exc:
+        flash(request, str(exc), "error")
+        return redirect("/")
+    db.commit()
+    return redirect(f"/study/{rnd.id}")
+
+
+def _get_round(db: Session, rid: int, user: User) -> StudyRound:
+    rnd = db.get(StudyRound, rid)
+    if rnd is None or rnd.user_id != user.id:
+        raise HTTPException(404, "Runde nicht gefunden")
+    return rnd
+
+
+def _load_question(db: Session, qid: int) -> Question:
+    q = db.scalar(
+        select(Question)
+        .where(Question.id == qid)
+        .options(selectinload(Question.override), selectinload(Question.images),
+                 selectinload(Question.exam))
+    )
+    if q is None:
+        raise HTTPException(404, "Frage nicht gefunden")
+    return q
+
+
+@router.get("/study/{rid}")
+def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends(current_user),
+               db: Session = Depends(get_db)):
+    rnd = _get_round(db, rid, user)
+    item = current_item(rnd)
+    if item is None:
+        if rnd.finished_at is None:
+            rnd.finished_at = utcnow()
+            db.commit()
+        return render(request, "study_done.html",
+                      {"rnd": rnd, "summary": round_summary(db, rnd), "exam": rnd.exam})
+    question = _load_question(db, item["qid"])
+    answer = answer_at_position(db, rnd)
+    state = db.get(CardState, (user.id, question.id))
+    upcoming_repeat = any(i["qid"] == question.id and i.get("repeat")
+                          for i in rnd.queue[rnd.position + 1:])
+    discussion = sorted(question.discussion or [], key=lambda c: -int(c.get("upvotes") or 0))
+    settings = get_settings()
+    return render(request, "study.html", {
+        "rnd": rnd,
+        "item": item,
+        "q": question,
+        "answer": answer,
+        "state": state,
+        "reveal": bool(reveal) or answer is not None,
+        "kind": question.effective_kind,
+        "upcoming_repeat": upcoming_repeat,
+        "discussion": discussion,
+        "disputed": question.is_disputed(settings.disputed_threshold),
+        "question_images": [i for i in question.images if i.role == "question"],
+        "answer_images": [i for i in question.images if i.role == "answer"],
+        "selected": set(answer.selected or "") if answer else set(),
+        "correct_letters": set(question.effective_answer or ""),
+        "progress_pos": rnd.position + 1,
+        "progress_total": len(rnd.queue),
+    })
+
+
+def _check_current(rnd: StudyRound, qid: int) -> None:
+    item = current_item(rnd)
+    if item is None or item["qid"] != qid:
+        raise StudyError("Diese Frage ist nicht mehr an der Reihe.")
+
+
+@router.post("/study/{rid}/answer")
+async def study_answer(rid: int, request: Request, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    form = await request.form()
+    rnd = _get_round(db, rid, user)
+    try:
+        qid = int(form.get("qid") or 0)
+        _check_current(rnd, qid)
+        selected = "".join(str(v) for v in form.getlist("opt"))
+        submit_answer(db, rnd, _load_question(db, qid), selected)
+        db.commit()
+    except (StudyError, ValueError) as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+    return redirect(f"/study/{rid}")
+
+
+@router.post("/study/{rid}/self")
+def study_self(rid: int, request: Request, qid: int = Form(...), knew: int = Form(...),
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rnd = _get_round(db, rid, user)
+    try:
+        _check_current(rnd, qid)
+        self_rate(db, rnd, _load_question(db, qid), bool(knew))
+        db.commit()
+    except StudyError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+    return redirect(f"/study/{rid}")
+
+
+@router.post("/study/{rid}/known")
+def study_known(rid: int, request: Request, qid: int = Form(...),
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rnd = _get_round(db, rid, user)
+    try:
+        _check_current(rnd, qid)
+        question = _load_question(db, qid)
+        if answer_at_position(db, rnd) is None:
+            mark_known(db, rnd, question)
+        else:
+            # Already answered: just hide and drop pending repeats.
+            set_hidden(db, user.id, qid, True)
+            rnd.queue = rnd.queue[: rnd.position + 1] + [
+                i for i in rnd.queue[rnd.position + 1:] if i["qid"] != qid
+            ]
+            advance(rnd)
+        db.commit()
+        flash(request, "Frage ausgeblendet („Weiß ich“).", "info")
+    except StudyError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+    return redirect(f"/study/{rid}")
+
+
+@router.post("/study/{rid}/next")
+def study_next(rid: int, pos: int = Form(...), user: User = Depends(current_user),
+               db: Session = Depends(get_db)):
+    rnd = _get_round(db, rid, user)
+    # `pos` guards against double submits advancing twice.
+    if rnd.finished_at is None and pos == rnd.position and answer_at_position(db, rnd) is not None:
+        advance(rnd)
+        db.commit()
+    return redirect(f"/study/{rid}")
+
+
+@router.post("/study/{rid}/end")
+def study_end(rid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rnd = _get_round(db, rid, user)
+    if rnd.finished_at is None:
+        rnd.finished_at = utcnow()
+        db.commit()
+    return redirect(f"/study/{rid}")
+
+
+# ------------------------------------------------------------ hidden questions
+
+
+@router.get("/hidden")
+def hidden_list(request: Request, exam: int | None = None, user: User = Depends(current_user),
+                db: Session = Depends(get_db)):
+    stmt = (
+        select(Question, CardState)
+        .join(CardState, CardState.question_id == Question.id)
+        .where(CardState.user_id == user.id, CardState.hidden.is_(True))
+        .options(selectinload(Question.exam))
+        .order_by(Question.exam_id, Question.topic, Question.number)
+    )
+    if exam:
+        stmt = stmt.where(Question.exam_id == exam)
+    rows = db.execute(stmt).all()
+    exams = db.scalars(select(Exam).order_by(Exam.code)).all()
+    return render(request, "hidden.html", {"rows": rows, "exams": exams, "exam_id": exam})
+
+
+@router.post("/hidden/{qid}/unhide")
+def hidden_unhide(qid: int, request: Request, user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
+    set_hidden(db, user.id, qid, False)
+    db.commit()
+    flash(request, "Frage wieder eingeblendet.", "success")
+    return redirect(request.headers.get("referer") or "/hidden")
+
+
+@router.post("/hidden/unhide-all")
+def hidden_unhide_all(request: Request, exam_id: int | None = Form(None),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    count = unhide_all(db, user.id, exam_id or None)
+    db.commit()
+    flash(request, f"{count} Frage(n) wieder eingeblendet.", "success")
+    return redirect("/hidden")
+
+
+# ------------------------------------------------------------------ statistics
+
+
+@router.get("/stats")
+def stats_view(request: Request, exam: int | None = None, user: User = Depends(current_user),
+               db: Session = Depends(get_db)):
+    overviews = exam_overviews(db, user.id)
+    selected = next((o for o in overviews if o.exam.id == exam), overviews[0] if overviews else None)
+    stats = exam_stats(db, user.id, selected) if selected else None
+    return render(request, "stats.html", {"overviews": overviews, "selected": selected,
+                                          "stats": stats})
+
+
+# ----------------------------------------------------------------------- media
+
+_MEDIA_NAME = re.compile(r"^[a-f0-9]{16,64}\.[a-z0-9]{2,5}$")
+
+
+@router.get("/media/{name}")
+def media(name: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not _MEDIA_NAME.match(name):
+        raise HTTPException(404)
+    image = db.scalar(select(QuestionImage).where(QuestionImage.file_name == name).limit(1))
+    path = get_settings().media_dir / name
+    if image is None or not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type=image.content_type or None,
+                        headers={"Cache-Control": "private, max-age=86400"})
+
+
+__all__ = ["router", "MODES"]

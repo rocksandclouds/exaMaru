@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_macros.html" import answer_info, discussion_block, images %}
+{% block title %}{{ q.exam.code }} – Frage {{ progress_pos }}/{{ progress_total }}{% endblock %}
+{% block body_class %}page-study{% endblock %}
+{% block content %}
+{% set answered = answer is not none %}
+<div class="study" data-answered="{{ 1 if answered else 0 }}">
+  <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ progress_total }}" aria-valuenow="{{ progress_pos }}">
+    <span style="width: {{ ((progress_pos - (0 if answered else 1)) / progress_total * 100)|round(1) }}%"></span>
+  </div>
+  <div class="study-meta small">
+    <span>{{ q.exam.code }} · {{ MODES[rnd.mode] }}</span>
+    <span>Frage {{ progress_pos }}/{{ progress_total }}</span>
+  </div>
+  <div class="tags small">
+    <span class="tag">{{ q.sort_label }}</span>
+    {% if state and state.times_seen %}<span class="tag tag-box b{{ state.box }}">Fach {{ state.box }}</span>{% else %}<span class="tag tag-box b0">neu</span>{% endif %}
+    {% if item.repeat %}<span class="tag tag-warn">Wiederholung</span>{% endif %}
+    {% if state and state.times_wrong %}<span class="tag">{{ state.times_wrong }}× falsch</span>{% endif %}
+    {% if kind == 'multi' %}<span class="tag tag-info">Wähle {{ q.required_count }}</span>{% endif %}
+    {% if kind == 'flashcard' %}<span class="tag tag-info">Lernkarte</span>{% endif %}
+  </div>
+
+  <article class="card question">
+    <p class="q-text">{{ q.text }}</p>
+    {{ images(question_images) }}
+  </article>
+
+  {% if kind != 'flashcard' %}
+    {% if not answered %}
+    <form method="post" action="/study/{{ rnd.id }}/answer" id="answer-form" data-key="enter" data-require-choice="1">
+      <input type="hidden" name="qid" value="{{ q.id }}">
+      <div class="options" role="group" aria-label="Antwortoptionen">
+        {% for letter, text in q.options.items() %}
+        <label class="option">
+          <input type="{{ 'checkbox' if kind == 'multi' else 'radio' }}" name="opt" value="{{ letter }}" data-letter="{{ letter }}">
+          <span class="letter">{{ letter }}</span>
+          <span class="opt-text">{{ text }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      {% if kind == 'multi' %}<p class="hint small" data-choose="{{ q.required_count }}">Wähle genau {{ q.required_count }} Antworten.</p>{% endif %}
+      <div class="actions sticky-actions">
+        <button class="btn btn-primary" type="submit">Prüfen <kbd>Enter</kbd></button>
+        <button class="btn" type="submit" form="known-form" title="Frage dauerhaft ausblenden">Weiß ich <kbd>K</kbd></button>
+      </div>
+    </form>
+    {% else %}
+    <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}" role="status">
+      {% if answer.correct %}✔ Richtig!{% else %}✘ Leider falsch.{% if upcoming_repeat %} Die Frage kommt in Kürze noch einmal.{% endif %}{% endif %}
+    </div>
+    <div class="options readonly">
+      {% for letter, text in q.options.items() %}
+      {% set is_sel = letter in selected %}{% set is_ok = letter in correct_letters %}
+      <div class="option {{ 'is-correct' if is_ok }} {{ 'is-selected' if is_sel }} {{ 'is-wrong' if is_sel and not is_ok }}">
+        <span class="letter">{{ letter }}</span>
+        <span class="opt-text">{{ text }}</span>
+        {% if is_sel %}<span class="mark small">{{ 'deine Wahl ✔' if is_ok else 'deine Wahl ✘' }}</span>{% elif is_ok %}<span class="mark small">richtig</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {{ answer_info(q, disputed, settings) }}
+    {{ images(answer_images) }}
+    <form method="post" action="/study/{{ rnd.id }}/next" data-key="enter" class="actions sticky-actions">
+      <input type="hidden" name="pos" value="{{ rnd.position }}">
+      <button class="btn btn-primary" type="submit" autofocus>Weiter <kbd>Enter</kbd></button>
+      <button class="btn" type="submit" form="known-form" title="Frage dauerhaft ausblenden">Weiß ich <kbd>K</kbd></button>
+    </form>
+    {{ discussion_block(discussion) }}
+    {% endif %}
+  {% else %}
+    {# Flashcard: reveal, then self-assessment #}
+    {% if q.options %}
+    <div class="options readonly">
+      {% for letter, text in q.options.items() %}
+      <div class="option {{ 'is-correct' if reveal and letter in correct_letters }}"><span class="letter">{{ letter }}</span><span class="opt-text">{{ text }}</span></div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if not reveal %}
+    <form method="get" action="/study/{{ rnd.id }}" data-key="enter" class="actions sticky-actions">
+      <input type="hidden" name="reveal" value="1">
+      <button class="btn btn-primary" type="submit">Antwort zeigen <kbd>Enter</kbd></button>
+      <button class="btn" type="submit" form="known-form">Weiß ich <kbd>K</kbd></button>
+    </form>
+    {% else %}
+    {{ answer_info(q, disputed, settings) }}
+    {{ images(answer_images) }}
+    {% if not answered %}
+    <div class="actions sticky-actions">
+      <form method="post" action="/study/{{ rnd.id }}/self" data-key="j">
+        <input type="hidden" name="qid" value="{{ q.id }}"><input type="hidden" name="knew" value="1">
+        <button class="btn btn-ok" type="submit">Gewusst <kbd>J</kbd></button>
+      </form>
+      <form method="post" action="/study/{{ rnd.id }}/self" data-key="n">
+        <input type="hidden" name="qid" value="{{ q.id }}"><input type="hidden" name="knew" value="0">
+        <button class="btn btn-bad" type="submit">Nicht gewusst <kbd>N</kbd></button>
+      </form>
+      <button class="btn" type="submit" form="known-form">Weiß ich <kbd>K</kbd></button>
+    </div>
+    {% else %}
+    <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}">{{ 'Gewusst ✔' if answer.correct else 'Nicht gewusst – kommt in Kürze noch einmal.' if upcoming_repeat else 'Nicht gewusst' }}</div>
+    <form method="post" action="/study/{{ rnd.id }}/next" data-key="enter" class="actions sticky-actions">
+      <input type="hidden" name="pos" value="{{ rnd.position }}">
+      <button class="btn btn-primary" type="submit" autofocus>Weiter <kbd>Enter</kbd></button>
+    </form>
+    {% endif %}
+    {{ discussion_block(discussion, open=True) }}
+    {% endif %}
+  {% endif %}
+
+  <form method="post" action="/study/{{ rnd.id }}/known" id="known-form" data-key="k" hidden>
+    <input type="hidden" name="qid" value="{{ q.id }}">
+  </form>
+  <form method="post" action="/study/{{ rnd.id }}/end" class="end-round">
+    <button class="btn btn-link small" type="submit">Runde beenden</button>
+    {% if user.is_admin %}<a class="small" href="/admin/questions/{{ q.id }}">Antwort korrigieren</a>{% endif %}
+  </form>
+</div>
+{% endblock %}

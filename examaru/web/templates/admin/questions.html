@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Fragen{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "admin/_nav.html" %}
+<form method="get" class="filters">
+  <select name="exam">
+    <option value="">Alle Prüfungen</option>
+    {% for e in exams %}<option value="{{ e.id }}" {% if exam_id == e.id %}selected{% endif %}>{{ e.label }}</option>{% endfor %}
+  </select>
+  <select name="f">
+    {% for key, label in filters.items() %}<option value="{{ key }}" {% if f == key %}selected{% endif %}>{{ label }}{% if key == 'review' and counts.review %} ({{ counts.review }}){% endif %}</option>{% endfor %}
+  </select>
+  <input type="search" name="q" value="{{ q }}" placeholder="Text, URL oder Nummer">
+  <button class="btn">Filtern</button>
+</form>
+{% if counts.review and f != 'review' %}
+<p class="warn small">⚠ {{ counts.review }} korrigierte Frage(n) haben sich beim Import geändert. <a href="?f=review">Jetzt prüfen</a></p>
+{% endif %}
+<p class="muted small">{{ total }} Treffer</p>
+{% set back = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+<ul class="qlist">
+  {% for q in rows %}
+  <li class="card qrow">
+    <a class="qlink" href="/admin/questions/{{ q.id }}?back={{ back|urlencode }}">
+      <div class="small muted">
+        {{ q.exam.code }} · {{ q.sort_label }} ·
+        {% if q.effective_kind == 'flashcard' %}Lernkarte{% else %}Antwort <strong>{{ q.effective_answer }}</strong>{% endif %}
+        {% if q.community_consensus is not none %} · Konsens {{ q.community_consensus|pct }}{% endif %}
+      </div>
+      <div class="clamp">{{ q.text }}</div>
+      <div class="tags small">
+        {% if q.override %}<span class="tag tag-override">korrigiert</span>{% endif %}
+        {% if q.needs_review %}<span class="tag tag-warn">zu prüfen</span>{% endif %}
+        {% if q.is_disputed(settings.disputed_threshold) %}<span class="tag tag-warn">umstritten</span>{% endif %}
+        {% if q.is_archived %}<span class="tag">archiviert</span>{% endif %}
+        {% if q.kind == 'multi' %}<span class="tag tag-info">Mehrfach</span>{% endif %}
+      </div>
+    </a>
+  </li>
+  {% else %}
+  <li class="card">Keine Fragen gefunden.</li>
+  {% endfor %}
+</ul>
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a class="btn" href="?exam={{ exam_id or '' }}&f={{ f }}&q={{ q|urlencode }}&page={{ page - 1 }}">← zurück</a>{% endif %}
+  <span>Seite {{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="?exam={{ exam_id or '' }}&f={{ f }}&q={{ q|urlencode }}&page={{ page + 1 }}">weiter →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

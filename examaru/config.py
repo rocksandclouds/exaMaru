@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     # Set to true when served via HTTPS (reverse proxy) so cookies get the Secure flag.
     cookie_secure: bool = False
     session_max_age_days: int = 30
+    # Time zone for displaying timestamps (stored in UTC).
+    timezone: str = "Europe/Berlin"
+    # Max. upload size for question files in MB.
+    max_upload_mb: int = 50
 
     # Leitner: interval per box, counted in *rounds* (box 1 .. box 5).
     # Comma-separated, e.g. "1,2,4,8,16".

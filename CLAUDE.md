@@ -118,11 +118,26 @@ examaru/
   auth.py        Passwort-Hashing, Benutzer
   stats.py       Statistiken
   cli.py         CLI `examaru …`
-  web/           FastAPI-App, Routen, Templates, statische Dateien
+  web/
+    app.py       App-Factory (Middleware, Router) – `examaru.web.app:app`
+    common.py    Templates, render(), Abhängigkeiten (get_db, current_user, admin_user),
+                 Origin-Check. Routen importieren NUR hieraus (sonst Zirkelimport!)
+    routes_*.py  auth / study (Lernen, Ausgeblendet, Statistik, Medien) / admin
+    templates/   Jinja2 (admin/ für Verwaltung), static/ (app.css, app.js)
 alembic/         Migrationen
 deploy/          install.sh, update.sh, backup.sh, systemd-Units, Community-Script-Entwurf
 tests/           pytest
 ```
+
+## Bilder nachladen (`examaru/images.py`)
+
+* Lädt die Original-URL, sucht `<img>` in `.question-body`; Bilder in `.question-answer`,
+  `.correct-answer(-box)` → Rolle `answer`, sonst `question`. Ablage als
+  `<sha256[:40]>.<ext>` in `EXAMARU_DATA_DIR/media`, Auslieferung nur mit Login über `/media/…`.
+* Status pro Frage `images_status` (NULL = offen, `ok`, `none`, `error`) → fortsetzbar.
+* Web: ein Hintergrund-Thread pro Prozess (`images.job`) → uvicorn mit **einem** Worker
+  betreiben. CLI: `examaru images fetch`.
+* Anti-Bot-Seiten werden erkannt (wie im Scraper) und als Fehler markiert.
 
 ## Konventionen
 
@@ -154,10 +169,10 @@ cp .env.example .env   # anpassen
 2. [x] Parsing + Antwort-Ermittlung + Tests
 3. [x] Datenmodell + Alembic-Migration
 4. [x] Import (Upsert, Hash, Archivierung, Partial, Bericht, Override-Schutz) + CLI + Tests
-5. [ ] Auth/Benutzer + Grundlayout
+5. [x] Auth/Benutzer + Grundlayout
 6. [x] Karteikasten-Logik + Runden-Service + Tests
-7. [ ] Lern-Oberfläche (Tastatur, Handy)
-8. [ ] Admin: Import-Upload, Berichte, Fragenliste/Filter, Korrektur, ausgeblendete Fragen
-9. [ ] Statistik
-10. [ ] Bilder nachladen
+7. [x] Lern-Oberfläche (Tastatur, Handy)
+8. [x] Admin: Import-Upload, Berichte, Fragenliste/Filter, Korrektur, ausgeblendete Fragen
+9. [x] Statistik
+10. [x] Bilder nachladen
 11. [ ] Deployment: install/update/backup, systemd, Community-Script-Entwurf, Doku

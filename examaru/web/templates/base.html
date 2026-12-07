@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f6feb">
+  <title>{% block title %}exaMaru{% endblock %} · exaMaru</title>
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/app.js?v={{ version }}" defer></script>
+</head>
+<body class="{% block body_class %}{% endblock %}">
+{% if user %}
+<header class="topbar">
+  <a class="brand" href="/">exa<span>Maru</span></a>
+  <nav class="nav">
+    <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Lernen</a>
+    <a href="/stats" {% if request.url.path.startswith('/stats') %}aria-current="page"{% endif %}>Statistik</a>
+    <a href="/hidden" {% if request.url.path.startswith('/hidden') %}aria-current="page"{% endif %}>Ausgeblendet</a>
+    {% if user.is_admin %}
+    <a href="/admin/questions" {% if request.url.path.startswith('/admin') %}aria-current="page"{% endif %}>Admin</a>
+    {% endif %}
+    <a href="/account" {% if request.url.path.startswith('/account') %}aria-current="page"{% endif %} title="Konto">{{ user.username }}</a>
+  </nav>
+</header>
+{% endif %}
+<main class="container">
+  {% for f in pop_flashes(request) %}
+  <div class="flash flash-{{ f.cat }}" role="status">{{ f.msg }}</div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

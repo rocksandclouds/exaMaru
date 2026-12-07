@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Statistik{% endblock %}
+{% block content %}
+<h1>Statistik</h1>
+{% if not selected %}
+<div class="card"><p>Noch keine Daten.</p></div>
+{% else %}
+{% if overviews|length > 1 %}
+<nav class="tabs">
+  {% for ov in overviews %}<a href="/stats?exam={{ ov.exam.id }}" {% if ov.exam.id == selected.exam.id %}aria-current="page"{% endif %}>{{ ov.exam.code }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% set ov = selected %}
+<section class="card">
+  <h2>{{ ov.exam.label }}</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-value">{{ ov.total }}</span><span class="kpi-label">Fragen</span></div>
+    <div class="kpi"><span class="kpi-value">{{ ov.due }}</span><span class="kpi-label">fällig</span></div>
+    <div class="kpi"><span class="kpi-value">{{ stats.accuracy|pct }}</span><span class="kpi-label">Trefferquote gesamt</span></div>
+    <div class="kpi"><span class="kpi-value">{{ stats.accuracy_7d|pct }}</span><span class="kpi-label">Trefferquote 7 Tage</span></div>
+    <div class="kpi"><span class="kpi-value">{{ ov.rounds }}</span><span class="kpi-label">Runden</span></div>
+  </div>
+  <h3>Karteikasten</h3>
+  {% set rows = [('Neu', ov.new, 'b0')] %}
+  {% for n in ov.boxes %}{% set _ = rows.append(('Fach ' ~ loop.index, n, 'b' ~ loop.index)) %}{% endfor %}
+  {% set _ = rows.append(('Ausgeblendet', ov.hidden, 'bh')) %}
+  {% set maxv = rows|map(attribute=1)|max %}
+  <table class="hbars">
+    {% for label, n, cls in rows %}
+    <tr><th>{{ label }}</th><td><span class="hbar {{ cls }}" style="width: {{ (n / maxv * 100) if maxv else 0 }}%"></span></td><td class="num">{{ n }}</td></tr>
+    {% endfor %}
+  </table>
+  <h3>Antworten der letzten {{ stats.per_day|length }} Tage</h3>
+  <div class="daybars">
+    {% for day, n, ok in stats.per_day %}
+    <div class="daybar" title="{{ day.strftime('%d.%m.') }}: {{ n }} Antworten, {{ ok }} richtig">
+      <div class="col" style="height: {{ (n / stats.max_per_day * 100) if stats.max_per_day else 0 }}%">
+        <div class="ok" style="height: {{ (ok / n * 100) if n else 0 }}%"></div>
+      </div>
+      <span class="small">{{ day.strftime('%d.') }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="legend small"><span class="dot ok"></span>richtig <span class="dot bad"></span>falsch</p>
+</section>
+{% if stats.hardest %}
+<section class="card">
+  <h2>Häufigste Fehler</h2>
+  <table class="table">
+    <thead><tr><th>Frage</th><th class="num">falsch</th><th class="num">gesehen</th><th class="num">Fach</th></tr></thead>
+    <tbody>
+    {% for q, s in stats.hardest %}
+    <tr><td><span class="small muted">{{ q.sort_label }}</span> <span class="clamp">{{ q.text }}</span></td><td class="num">{{ s.times_wrong }}</td><td class="num">{{ s.times_seen }}</td><td class="num">{{ s.box }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

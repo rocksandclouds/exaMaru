@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Import #{{ imp.id }}{% endblock %}
+{% block content %}
+<h1>Importbericht #{{ imp.id }}</h1>
+{% include "admin/_nav.html" %}
+<section class="card">
+  <p>{{ imp.exam.label if imp.exam else '–' }} · <code>{{ imp.filename or '(ohne Dateiname)' }}</code> · {{ imp.started_at|dt }} ·
+    {% if imp.is_partial %}<strong>partiell</strong> (keine Archivierung){% else %}vollständig{% endif %} ·
+    {{ imp.details.get('total_records', '?') }} Einträge in der Datei</p>
+  <div class="kpis">
+    <div class="kpi ok"><span class="kpi-value">{{ imp.count_new }}</span><span class="kpi-label">neu</span></div>
+    <div class="kpi"><span class="kpi-value">{{ imp.count_changed }}</span><span class="kpi-label">geändert</span></div>
+    <div class="kpi"><span class="kpi-value">{{ imp.count_unchanged }}</span><span class="kpi-label">unverändert</span></div>
+    <div class="kpi"><span class="kpi-value">{{ imp.count_archived }}</span><span class="kpi-label">archiviert</span></div>
+    <div class="kpi"><span class="kpi-value">{{ imp.count_reactivated }}</span><span class="kpi-label">reaktiviert</span></div>
+    <div class="kpi warnk"><span class="kpi-value">{{ imp.count_needs_review }}</span><span class="kpi-label">zu prüfen</span></div>
+    <div class="kpi bad"><span class="kpi-value">{{ imp.count_errors }}</span><span class="kpi-label">Fehler</span></div>
+  </div>
+</section>
+{% macro qlist(title, urls) %}
+{% if urls %}
+<details class="card" {% if urls|length <= 20 %}open{% endif %}>
+  <summary><strong>{{ title }}</strong> ({{ urls|length }})</summary>
+  <ul class="plain">
+  {% for u in urls %}{% set q = questions.get(u) %}
+    <li>{% if q %}<a href="/admin/questions/{{ q.id }}">{{ q.sort_label }}</a> <span class="clamp-1">{{ q.text }}</span>{% else %}{{ u }}{% endif %}</li>
+  {% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endmacro %}
+{% set review = imp.details.get('needs_review', []) %}
+{% if review %}
+<details class="card" open>
+  <summary><strong>Korrigierte Fragen zur Prüfung</strong> ({{ review|length }})</summary>
+  <ul class="plain">
+  {% for r in review %}{% set q = questions.get(r.url) %}
+    <li>{% if q %}<a href="/admin/questions/{{ q.id }}">{{ q.sort_label }}</a>{% else %}{{ r.url }}{% endif %} – {{ r.reason }}</li>
+  {% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% if imp.details.get('errors') %}
+<details class="card" open>
+  <summary><strong>Fehler</strong> ({{ imp.details.errors|length }})</summary>
+  <ul class="plain">
+  {% for e in imp.details.errors %}
+    <li><span class="bad">{{ e.error }}</span> – {{ e.url or ('Eintrag ' ~ e.index) }}</li>
+  {% endfor %}
+  </ul>
+</details>
+{% endif %}
+{{ qlist('Neu', imp.details.get('new', [])) }}
+{{ qlist('Geändert', imp.details.get('changed', [])) }}
+{{ qlist('Reaktiviert', imp.details.get('reactivated', [])) }}
+{{ qlist('Archiviert', imp.details.get('archived', [])) }}
+<p><a class="btn" href="/admin/imports">Zurück</a></p>
+{% endblock %}

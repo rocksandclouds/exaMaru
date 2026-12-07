@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Bilder{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "admin/_nav.html" %}
+<section class="card">
+  <h2>Bilder nachladen</h2>
+  <p class="muted small">Der Scraper speichert nur Text. Hier werden die Original-Seiten erneut geladen und
+    Abbildungen (Exhibits, Hotspot-/Drag-&amp;-Drop-Lösungen) gespeichert. Zwischen den Seiten wird
+    {{ settings.image_fetch_delay_seconds }} s gewartet (<code>EXAMARU_IMAGE_FETCH_DELAY_SECONDS</code>).
+    ExamTopics kann automatisierte Zugriffe blockieren – dann erscheinen Fehler, die später erneut versucht werden können.</p>
+  {% if job.running %}
+  <div class="progress-box" data-autorefresh="4000">
+    <p><strong>Läuft</strong> ({{ p.exam_label }}): {{ p.done }} / {{ p.total }} · mit Bildern {{ p.ok }} · ohne {{ p.none }} · Fehler {{ p.error }}</p>
+    <div class="progress"><span style="width: {{ (p.done / p.total * 100) if p.total else 0 }}%"></span></div>
+    <p class="small muted">{{ p.current }}</p>
+    {% if p.last_error %}<p class="small bad">{{ p.last_error }}</p>{% endif %}
+    <form method="post" action="/admin/images/stop"><button class="btn btn-bad small">Stoppen</button></form>
+  </div>
+  {% else %}
+    {% if p.finished_at %}
+    <p class="small">Letzter Lauf ({{ p.exam_label }}, {{ p.finished_at|dt }}): {{ p.done }} / {{ p.total }} geprüft · mit Bildern {{ p.ok }} · ohne {{ p.none }} · Fehler {{ p.error }}{% if p.stopped %} · gestoppt{% endif %}</p>
+    {% endif %}
+  <form method="post" action="/admin/images/start" class="start-form">
+    <label>Prüfung
+      <select name="exam_id">
+        <option value="">Alle Prüfungen (gesamte DB)</option>
+        {% for e in per_exam %}<option value="{{ e.exam.id }}">{{ e.exam.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Umfang
+      <select name="mode">
+        <option value="pending">nur noch nicht geprüfte</option>
+        <option value="retry">nicht geprüfte + fehlgeschlagene</option>
+        <option value="all">alle erneut laden</option>
+      </select>
+    </label>
+    <button class="btn btn-primary">Starten</button>
+  </form>
+  <p class="small muted">Per CLI: <code>examaru images fetch [--exam SC-300] [--retry-errors] [--force]</code></p>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Stand</h2>
+  <table class="table">
+    <thead><tr><th>Prüfung</th><th class="num">offen</th><th class="num">mit Bildern</th><th class="num">ohne Bilder</th><th class="num">Fehler</th></tr></thead>
+    <tbody>
+    {% for e in per_exam %}
+    <tr><td>{{ e.exam.label }}</td><td class="num">{{ e.pending }}</td><td class="num">{{ e.ok }}</td><td class="num">{{ e.none }}</td><td class="num {{ 'bad' if e.error }}">{{ e.error }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">Keine Fragen.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% if errors %}
+<section class="card">
+  <h2>Letzte Fehler</h2>
+  <ul class="plain">{% for q in errors %}<li><a href="/admin/questions/{{ q.id }}">{{ q.exam.code }} {{ q.sort_label }}</a> – <span class="small">{{ q.images_error }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}
