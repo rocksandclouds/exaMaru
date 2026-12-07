@@ -13,6 +13,9 @@
 #   EXAMARU_PORT            HTTP port          (default: 8000)
 #   EXAMARU_ADMIN_USER      first admin user   (default: admin)
 #   EXAMARU_ADMIN_PASSWORD  its password       (default: prompt, or random if no terminal)
+#   EXAMARU_ADMIN_PASSWORD_FILE  read the password from this file (deleted afterwards)
+#   EXAMARU_SKIP_FETCH=1    use the code already in EXAMARU_DIR (no git clone/fetch),
+#                           e.g. when it was copied in by deploy/pve/examaru-lxc.sh
 set -Eeuo pipefail
 
 REPO="${EXAMARU_REPO:-https://github.com/rocksandclouds/exaMaru.git}"
@@ -51,15 +54,19 @@ if ! id "$APP_USER" >/dev/null 2>&1; then
   useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$APP_USER"
 fi
 
-info "Lade exaMaru ($REF) …"
-if [[ -d "$APP_DIR/.git" ]]; then
+if [[ "${EXAMARU_SKIP_FETCH:-0}" == "1" ]]; then
+  [[ -f "$APP_DIR/pyproject.toml" ]] || die "EXAMARU_SKIP_FETCH=1, aber kein Code in $APP_DIR"
+  info "Verwende vorhandenen Code in $APP_DIR"
+elif [[ -d "$APP_DIR/.git" ]]; then
+  info "Lade exaMaru ($REF) …"
   git -C "$APP_DIR" fetch -q origin "$REF"
   git -C "$APP_DIR" checkout -q -B "$REF" FETCH_HEAD
 else
+  info "Lade exaMaru ($REF) …"
   mkdir -p "$APP_DIR"
   git clone -q --branch "$REF" "$REPO" "$APP_DIR"
 fi
-git config --system --add safe.directory "$APP_DIR" 2>/dev/null || true
+[[ -d "$APP_DIR/.git" ]] && git config --system --add safe.directory "$APP_DIR" 2>/dev/null || true
 ok "Quellcode in $APP_DIR"
 
 info "Richte PostgreSQL ein …"
@@ -122,6 +129,10 @@ ok "Dienst examaru und tägliches Backup aktiv"
 USER_COUNT="$(sudo -u postgres psql -d "$DB_NAME" -tAc 'SELECT count(*) FROM users')"
 if [[ "${USER_COUNT// /}" == "0" ]]; then
   ADMIN_PASS="${EXAMARU_ADMIN_PASSWORD:-}"
+  if [[ -n "${EXAMARU_ADMIN_PASSWORD_FILE:-}" && -f "$EXAMARU_ADMIN_PASSWORD_FILE" ]]; then
+    ADMIN_PASS="$(head -n1 "$EXAMARU_ADMIN_PASSWORD_FILE")"
+    rm -f "$EXAMARU_ADMIN_PASSWORD_FILE"
+  fi
   if [[ -z "$ADMIN_PASS" && -t 0 ]]; then
     while true; do
       read -rsp "Passwort für Admin '$ADMIN_USER' (mind. 8 Zeichen, leer = zufällig): " ADMIN_PASS
