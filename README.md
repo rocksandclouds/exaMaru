@@ -1,7 +1,45 @@
 # exaMaru
 
 Selbst gehostete Web-App zum Lernen von Prüfungsfragen für IT-Zertifizierungen nach dem
-Karteikasten-Prinzip (Leitner). Importiert die JSON-Dateien des
-[examtopics-scraper](https://github.com/arvind88765/examtopics-scraper).
+Karteikasten-Prinzip (Leitner). Sie importiert die JSON-Dateien des
+[examtopics-scraper](https://github.com/arvind88765/examtopics-scraper) und läuft in einem
+LXC-Container (Debian 12/13) mit PostgreSQL, ohne Docker.
 
-Status: in Entwicklung – siehe [CLAUDE.md](CLAUDE.md) für Architektur und Stand.
+## Funktionen
+
+* **Import** per Web-Upload oder CLI. Upsert über die URL, Inhalts-Hash, Archivierung
+  fehlender Fragen (nicht bei partiellen Dateien), Bericht über neu, geändert,
+  unverändert, archiviert und fehlerhaft.
+* **Antwort-Ermittlung** aus der Community-Diskussion, auch bei Mehrfachauswahl, mit
+  Konsens in %. Hotspot- und Drag-&-Drop-Fragen werden zu Lernkarten mit Selbstbewertung.
+* **Korrekturen** (Overrides) mit Notiz. Ein Re-Import überschreibt sie nie. Ändert sich
+  die Frage, wird sie als „zu prüfen“ markiert.
+* **Karteikasten** mit 5 Fächern und rundenbasierten Intervallen. Häufig falsch
+  beantwortete Fragen kommen zuerst, Fehler kommen in derselben Runde noch einmal,
+  „Weiß ich“ blendet eine Frage aus. Modi: Karteikasten, Fehlerfragen, neue Fragen, der
+  Reihe nach.
+* **Bedienung** per Tastatur (A–F, Enter, K, J/N) und gut auf dem Handy.
+* **Mehrere Benutzer** mit Login, eigenem Lernstand und Admin-Rolle.
+* **Statistik** pro Prüfung und **Nachladen der Bilder** aus den Original-Seiten.
+* **Betrieb:** Alembic-Migrationen, Install-, Update-, Backup- und Restore-Skripte.
+
+## Installation
+
+Siehe **[docs/INSTALL.md](docs/INSTALL.md)**. Kurzfassung (im Debian-LXC als root):
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/install.sh)"
+```
+
+## Entwicklung
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+cp .env.example .env            # DB-URL und Secret anpassen
+.venv/bin/alembic upgrade head
+.venv/bin/examaru user create admin --admin
+.venv/bin/uvicorn examaru.web.app:app --reload
+.venv/bin/pytest                # braucht PostgreSQL, siehe CLAUDE.md
+```
+
+Architektur, Datenmodell und Konventionen stehen in [CLAUDE.md](CLAUDE.md).

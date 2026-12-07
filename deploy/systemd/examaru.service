@@ -1,0 +1,23 @@
+[Unit]
+Description=exaMaru – Leitner trainer for exam questions
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=exec
+User=examaru
+Group=examaru
+WorkingDirectory=/opt/examaru
+EnvironmentFile=/opt/examaru/.env
+# One worker only: the image fetcher runs as a background thread in the process.
+ExecStart=/opt/examaru/.venv/bin/uvicorn examaru.web.app:app --host ${EXAMARU_HOST} --port ${EXAMARU_PORT} --workers 1 --proxy-headers --forwarded-allow-ips ${EXAMARU_FORWARDED_ALLOW_IPS}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/examaru/data
+
+[Install]
+WantedBy=multi-user.target
