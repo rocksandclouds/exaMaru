@@ -145,7 +145,7 @@ cp .env.example .env   # anpassen
 ## Umsetzungsplan / Stand
 
 1. [x] Projektgerüst, Konfiguration, CLAUDE.md
-2. [ ] Parsing + Antwort-Ermittlung + Tests
+2. [x] Parsing + Antwort-Ermittlung + Tests
 3. [ ] Datenmodell + Alembic-Migration
 4. [ ] Import (Upsert, Hash, Archivierung, Partial, Bericht, Override-Schutz) + CLI + Tests
 5. [ ] Auth/Benutzer + Grundlayout
