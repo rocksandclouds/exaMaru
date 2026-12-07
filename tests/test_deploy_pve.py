@@ -120,6 +120,7 @@ def test_oneliner_downloads_code_and_creates_container(env):
     with tarfile.open(tmp / "pushed-examaru-src.tar.gz") as tar:
         assert tar.extractfile("./.examaru-version").read().decode().strip() == "main@abc1234"
         assert "./deploy/install.sh" in tar.getnames()
+        assert tar.getmember(".").mode & 0o755 == 0o755  # service user must traverse it
     assert "http://10.0.0.5:8000" in r.stdout
 
 

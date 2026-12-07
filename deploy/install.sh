@@ -77,6 +77,8 @@ else
   git clone -q --branch "$REF" "$REPO" "$APP_DIR"
 fi
 [[ -d "$APP_DIR/.git" ]] && git config --system --add safe.directory "$APP_DIR" 2>/dev/null || true
+# The service user needs to read the code (e.g. copied in with restrictive modes).
+chmod 755 "$APP_DIR"
 ok "Quellcode in $APP_DIR"
 
 info "Richte PostgreSQL ein …"

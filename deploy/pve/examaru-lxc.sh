@@ -140,14 +140,20 @@ REPLACE_CODE_SNIPPET='
 set -e
 mkdir -p "$1"
 find "$1" -mindepth 1 -maxdepth 1 ! -name .env ! -name .venv ! -name data -exec rm -rf {} +
-tar -xzf "$2" -C "$1"
-rm -f "$2"'
+tar -xzf "$2" -C "$1" --no-same-owner
+rm -f "$2"
+# The service user must be able to read the code, whatever modes the archive had.
+chown root:root "$1"
+chmod 755 "$1"
+find "$1" -mindepth 1 -maxdepth 1 ! -name .env ! -name .venv ! -name data \
+  -exec chown -R root:root {} + -exec chmod -R u+rwX,go+rX,go-w {} +'
 
 # Prepare the code and pack it; prints the archive path.
 build_archive() {
   local work
   work="$(mktemp -d /tmp/examaru-src.XXXXXX)"
   prepare_code "$work" >&2
+  chmod 755 "$work"  # mktemp -d creates 0700; tar stores that mode for "./"
   tar -czf "${work}.tar.gz" -C "$work" .
   rm -rf "$work"
   echo "${work}.tar.gz"
