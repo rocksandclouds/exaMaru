@@ -1,5 +1,6 @@
-"""Runs deploy/pve/examaru-lxc.sh against stubbed Proxmox commands (pct, pveam, ...)."""
+"""Runs deploy/pve/examaru-lxc.sh against stubbed Proxmox commands (pct, pveam, curl …)."""
 
+import io
 import os
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "deploy" / "pve" / "examaru-lxc.sh"
 
-STUBS = {
+PVE_STUBS = {
     "pvesh": 'echo 123',
     "pvesm": """cat <<EOF
 Name   Type  Status  Total Used Available %
@@ -32,81 +33,178 @@ case "$1" in
     case "$*" in
       *"hostname -I"*) echo "10.0.0.5";;
       *"test -f /root/examaru.creds"*) exit 1;;
-      *"test -f /opt/examaru/deploy/update.sh"*) exit 0;;
     esac;;
 esac
 exit 0""",
 }
+# curl stub: serves $STUB_TARBALL like the GitHub tarball API (needs token if $STUB_PRIVATE)
+CURL_STUB = """echo "curl $*" >>"$STUB_LOG"
+out=""; auth=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift;;
+    -H) case "$2" in Authorization*) auth=1;; esac; shift;;
+  esac
+  shift
+done
+if [ -n "${STUB_PRIVATE:-}" ] && [ "$auth" = 0 ]; then exit 22; fi
+cp "$STUB_TARBALL" "$out" """
+
+
+def make_github_tarball(path: Path, files: dict[str, str]) -> None:
+    with tarfile.open(path, "w:gz") as tar:
+        for name, content in files.items():
+            data = content.encode()
+            info = tarfile.TarInfo(f"rocksandclouds-exaMaru-abc1234/{name}")
+            info.size = len(data)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(data))
 
 
 @pytest.fixture
-def stubs(tmp_path):
+def env(tmp_path):
     if shutil.which("bash") is None or os.geteuid() != 0:
         pytest.skip("needs bash and root (script checks EUID)")
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for name, body in STUBS.items():
+    for name, body in {**PVE_STUBS, "curl": CURL_STUB}.items():
         f = bindir / name
         f.write_text("#!/usr/bin/env bash\n" + body + "\n")
         f.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STUB_LOG=str(tmp_path / "log"),
-               STUB_DIR=str(tmp_path), EXAMARU_DEFAULTS="1", EXAMARU_ADMIN_PASSWORD="supersecret1")
-    return tmp_path, env
+    tarball = tmp_path / "gh.tar.gz"
+    make_github_tarball(tarball, {
+        "pyproject.toml": "[project]\nname='examaru'\n",
+        "deploy/install.sh": "#!/bin/bash\n",
+        "deploy/backup.sh": "#!/bin/bash\necho backup >>\"$STUB_LOG\"\n",
+        "deploy/update.sh": "#!/bin/bash\necho \"update.sh SKIP=$EXAMARU_SKIP_FETCH\" >>\"$STUB_LOG\"\n",
+    })
+    e = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STUB_LOG=str(tmp_path / "log"),
+             STUB_DIR=str(tmp_path), STUB_TARBALL=str(tarball), var_defaults="1",
+             var_admin_password="supersecret1")
+    e.pop("GITHUB_TOKEN", None)
+    e.pop("EXAMARU_GITHUB_TOKEN", None)
+    return tmp_path, e
 
 
-def run(env, *args):
+def run_file(env, *args):
     return subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, timeout=60)
 
 
-def test_install_creates_container_and_pushes_code(stubs):
-    tmp, env = stubs
-    r = run(env)
+def run_oneliner(env, *args):
+    """Like: bash -c "$(curl -fsSL …/examaru-lxc.sh)" -- args"""
+    return subprocess.run(["bash", "-c", SCRIPT.read_text(), "--", *args], env=env,
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+                          cwd=env["STUB_DIR"])
+
+
+def pct_create_line(tmp):
+    return next(line for line in (tmp / "log").read_text().splitlines() if line.startswith("pct create"))
+
+
+def test_oneliner_downloads_code_and_creates_container(env):
+    tmp, e = env
+    r = run_oneliner(e)
     assert r.returncode == 0, r.stdout + r.stderr
     log = (tmp / "log").read_text()
+    assert "api.github.com/repos/rocksandclouds/exaMaru/tarball/main" in log
     assert "pveam download local debian-12-standard_12.7-1_amd64.tar.zst" in log
-    create = next(line for line in log.splitlines() if line.startswith("pct create"))
+    create = pct_create_line(tmp)
     assert "pct create 123 local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst" in create
     for part in ("--unprivileged 1", "--features nesting=1", "--memory 1024", "--rootfs local:4",
                  "name=eth0,bridge=vmbr0,ip=dhcp", "--tags examaru"):
         assert part in create
     assert "EXAMARU_SKIP_FETCH=1 bash /opt/examaru/deploy/install.sh" in log
-    # admin password goes via a file, not the command line
-    assert "supersecret1" not in log
+    assert "supersecret1" not in log  # password is pushed as a file
     assert (tmp / "pushed-.examaru-admin-pw").read_text().strip() == "supersecret1"
     with tarfile.open(tmp / "pushed-examaru-src.tar.gz") as tar:
-        names = tar.getnames()
-    assert "./deploy/install.sh" in names and "./pyproject.toml" in names
-    assert "./.env" not in names
-    assert not any(n.startswith(("./.venv", "./.git/", "./data/")) for n in names)
+        assert tar.extractfile("./.examaru-version").read().decode().strip() == "main@abc1234"
+        assert "./deploy/install.sh" in tar.getnames()
     assert "http://10.0.0.5:8000" in r.stdout
 
 
-def test_install_static_ip_vlan_debian13(stubs):
-    tmp, env = stubs
-    env.update(CTID="140", CT_OS_VERSION="13", CT_IP="192.168.1.50/24", CT_GW="192.168.1.1",
-               CT_VLAN="20", EXAMARU_SOURCE="git")
-    r = run(env)
+def test_community_style_variables(env):
+    tmp, e = env
+    e.update(var_os="debian", var_version="13", var_cpu="2", var_ram="2048", var_disk="8",
+             var_ctid="140", var_hostname="lernen", var_net="192.168.1.50/24",
+             var_gateway="192.168.1.1", var_vlan="20", var_brg="vmbr1", EXAMARU_REF="v1.0")
+    r = run_oneliner(e)
     assert r.returncode == 0, r.stdout + r.stderr
-    log = (tmp / "log").read_text()
-    assert "debian-13-standard_13.1-2_amd64.tar.zst" in log
-    assert "ip=192.168.1.50/24,gw=192.168.1.1,tag=20" in log
-    assert "git clone" in log and "EXAMARU_SKIP_FETCH" not in log
+    create = pct_create_line(tmp)
+    assert "pct create 140 local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst" in create
+    for part in ("--cores 2", "--memory 2048", "--rootfs local:8", "--hostname lernen",
+                 "bridge=vmbr1,ip=192.168.1.50/24,gw=192.168.1.1,tag=20"):
+        assert part in create
+    assert "tarball/v1.0" in (tmp / "log").read_text()
 
 
-def test_existing_ctid_is_rejected(stubs):
-    tmp, env = stubs
-    (tmp / "created").touch()
-    r = run(env)
+def test_unsupported_os_rejected(env):
+    tmp, e = env
+    e["var_os"] = "ubuntu"
+    r = run_oneliner(e)
+    assert r.returncode != 0 and "debian" in r.stderr
+
+
+def test_private_repo_needs_token(env):
+    tmp, e = env
+    e["STUB_PRIVATE"] = "1"
+    r = run_oneliner(e)
     assert r.returncode != 0
-    assert "existiert bereits" in r.stderr
+    assert "EXAMARU_GITHUB_TOKEN" in r.stderr
+    (tmp / "created").unlink()
+    e["EXAMARU_GITHUB_TOKEN"] = "ghp_test"
+    r = run_oneliner(e)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "ghp_test" not in r.stdout + r.stderr
 
 
-def test_update_pushes_code_and_runs_update(stubs):
-    tmp, env = stubs
+def test_local_checkout_uses_git_archive(env):
+    tmp, e = env
+    r = run_file(e)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "curl" not in (tmp / "log").read_text()
+    with tarfile.open(tmp / "pushed-examaru-src.tar.gz") as tar:
+        names = tar.getnames()
+    assert "./deploy/pve/examaru-lxc.sh" in names and "./pyproject.toml" in names
+    assert "./.env" not in names
+    assert not any(n.startswith(("./.venv", "./.git/", "./data/")) for n in names)
+
+
+def test_existing_ctid_is_rejected(env):
+    tmp, e = env
     (tmp / "created").touch()
-    r = run(env, "update", "123")
+    r = run_oneliner(e)
+    assert r.returncode != 0 and "existiert bereits" in r.stderr
+
+
+def test_update_from_host(env):
+    tmp, e = env
+    (tmp / "created").touch()
+    r = run_oneliner(e, "update", "123")
     assert r.returncode == 0, r.stdout + r.stderr
     log = (tmp / "log").read_text()
     assert "backup.sh" in log
     assert "EXAMARU_SKIP_FETCH=1 bash /opt/examaru/deploy/update.sh" in log
+
+
+def test_update_inside_container_keeps_env_and_data(env):
+    tmp, e = env
+    app = tmp / "app"
+    (app / "deploy").mkdir(parents=True)
+    (app / "deploy" / "update.sh").write_text("old")
+    (app / "deploy" / "backup.sh").write_text("#!/bin/bash\necho backup >>\"$STUB_LOG\"\n")
+    (app / "old_file.py").write_text("x")
+    (app / ".env").write_text("SECRET=1")
+    (app / "data").mkdir()
+    (app / "data" / "img.png").write_text("png")
+    for stub in ("pct", "pveam"):  # not a PVE host
+        (tmp / "bin" / stub).unlink()
+    e["EXAMARU_DIR"] = str(app)
+    r = run_oneliner(e)
+    assert r.returncode == 0, r.stdout + r.stderr
+    log = (tmp / "log").read_text()
+    assert "backup" in log and "update.sh SKIP=1" in log
+    assert (app / ".env").read_text() == "SECRET=1"
+    assert (app / "data" / "img.png").exists()
+    assert not (app / "old_file.py").exists()
+    assert (app / ".examaru-version").read_text().strip() == "main@abc1234"

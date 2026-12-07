@@ -3,62 +3,79 @@
 exaMaru läuft mit PostgreSQL und der App zusammen in **einem** LXC-Container
 (Debian 12 oder 13), ohne Docker. Den Container legt ein Skript auf dem Proxmox-Host an.
 
-## 1. Installation per Host-Skript (empfohlen)
+## 1. Installation per Einzeiler auf dem Proxmox-Host (empfohlen)
 
-Das Skript `deploy/pve/examaru-lxc.sh` läuft **auf dem Proxmox-Host** und funktioniert wie
-die [PVE Community Scripts](https://community-scripts.github.io/ProxmoxVE/). Es legt den
-LXC an und installiert exaMaru darin.
+Wie bei den [PVE Community Scripts](https://community-scripts.github.io/ProxmoxVE/) führst
+du in der **Shell des Proxmox-Hosts** (als root) aus:
 
 ```bash
-# auf dem Proxmox-Host als root
-git clone https://github.com/rocksandclouds/exaMaru.git /root/exaMaru
-bash /root/exaMaru/deploy/pve/examaru-lxc.sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/pve/examaru-lxc.sh)"
+```
+
+Mit Einstellungen im Stil der Community Scripts:
+
+```bash
+var_version=13 var_ram=2048 var_disk=8 bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/pve/examaru-lxc.sh)"
 ```
 
 Ablauf:
 
 1. Das Skript zeigt die **Standard-Einstellungen** an: nächste freie CT-ID, 1 CPU, 1024 MB
    RAM, 512 MB Swap, 4 GB Disk auf dem ersten passenden Storage, Debian 12, `vmbr0`, DHCP,
-   Port 8000. Mit `e` (erweitert) lässt sich jeder Wert einzeln ändern: ID, Hostname,
-   Debian 12/13, Ressourcen, Storage, Bridge, statische IP und Gateway, VLAN, DNS,
-   Autostart, SSH-Key, Port, Admin-Name.
+   Port 8000. Mit `e` (erweitert) lässt sich jeder Wert einzeln ändern.
 2. Es fragt das Root-Passwort des Containers ab (leer = nur Konsole bzw. `pct enter`) und
    das Passwort für den exaMaru-Admin (leer = zufällig).
 3. Es lädt bei Bedarf das Debian-Template (`pveam`), erzeugt einen **unprivilegierten**
-   Container mit `nesting=1`, `onboot=1` und dem Tag `examaru` und startet ihn.
-4. Es spielt den Code ein und führt im Container `deploy/install.sh` aus (siehe Abschnitt 2).
+   Container mit `nesting=1`, Autostart und Tag `examaru` und startet ihn.
+4. Es lädt den Code als Tarball von GitHub (`EXAMARU_REF`, Standard `main`), kopiert ihn in
+   den Container und führt dort `deploy/install.sh` aus (siehe Abschnitt 2).
 5. Am Ende zeigt es URL und Zugangsdaten an.
 
-**Woher kommt der Code?**
+**Variablen** (vor `bash -c` setzen):
 
-* Startest du das Skript aus einem **Checkout auf dem Host** (wie oben), wird dessen
-  committeter Stand (`git archive HEAD`) in den Container kopiert. Das funktioniert auch
-  mit einem privaten Repository: Der Container braucht keine GitHub-Zugangsdaten.
-* Ohne Checkout (z. B. per `curl … | bash`, nur bei öffentlichem Repository) klont der
-  Container `EXAMARU_REPO` bzw. `EXAMARU_REF`. Erzwingen lässt sich die Quelle mit
-  `EXAMARU_SOURCE=local|git`.
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `var_ctid` | nächste freie ID | Container-ID |
+| `var_hostname` | `examaru` | Hostname |
+| `var_os` / `var_version` | `debian` / `12` | nur Debian, Version 12 oder 13 |
+| `var_cpu` / `var_ram` / `var_swap` / `var_disk` | `1` / `1024` / `512` / `4` | Ressourcen (MB bzw. GB) |
+| `var_container_storage` / `var_template_storage` | erster passender | Storages |
+| `var_brg` / `var_net` / `var_gateway` / `var_vlan` / `var_ns` | `vmbr0` / `dhcp` / – / – / – | Netzwerk (`var_net=192.168.1.50/24`) |
+| `var_pw` / `var_ssh_key_file` | – | Root-Passwort bzw. SSH-Public-Key-Datei |
+| `var_onboot` / `var_tags` | `1` / `examaru` | Autostart, Tags |
+| `var_port` / `var_admin_user` / `var_admin_password` | `8000` / `admin` / zufällig | exaMaru |
+| `var_defaults=1` | – | keine Rückfragen |
+| `EXAMARU_REF` | `main` | Branch, Tag oder Commit |
+| `EXAMARU_GITHUB_TOKEN` | – | Token, falls das Repository **privat** ist |
 
-**Unbeaufsichtigt** (ohne Rückfragen, Werte per Umgebungsvariable):
+Das Admin-Passwort wird als Datei in den Container übertragen und taucht nicht in
+Prozesslisten auf.
+
+**Privates Repository:** Bei einem privaten Repository verlangt GitHub auch für den
+Einzeiler ein Token, zum Beispiel ein Fine-grained Token mit Leserecht auf „Contents“:
 
 ```bash
-EXAMARU_DEFAULTS=1 CTID=120 CT_OS_VERSION=13 CT_IP=192.168.1.50/24 CT_GW=192.168.1.1 \
-  CT_VLAN=20 CT_STORAGE=local-lvm EXAMARU_ADMIN_PASSWORD='geheim123' \
-  bash /root/exaMaru/deploy/pve/examaru-lxc.sh
+export EXAMARU_GITHUB_TOKEN=github_pat_…
+bash -c "$(curl -fsSL -H "Authorization: Bearer $EXAMARU_GITHUB_TOKEN" https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/pve/examaru-lxc.sh)"
 ```
 
-Alle Variablen stehen im Kopf des Skripts. Das Admin-Passwort wird als Datei in den
-Container übertragen und taucht nicht in Prozesslisten auf.
+Das Token wird nur auf dem Host zum Herunterladen verwendet und nicht im Container
+gespeichert. Einfacher ist ein öffentliches Repository, das für eine spätere Aufnahme in
+die Community Scripts ohnehin nötig wäre.
 
-**Update vom Host aus:**
+**Update** (wie bei den Community Scripts): denselben Befehl **in der Konsole des
+exaMaru-Containers** erneut ausführen. Das Skript erkennt die Installation, sichert die
+Datenbank, ersetzt den Code (`.env`, `.venv` und `data/` bleiben erhalten) und führt
+`deploy/update.sh` aus (Abhängigkeiten, Migrationen, Neustart). Alternativ vom Host aus:
 
 ```bash
-cd /root/exaMaru && git pull
-bash deploy/pve/examaru-lxc.sh update 120
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/pve/examaru-lxc.sh)" -- update 120
 ```
 
-Das Update sichert zuerst die Datenbank, ersetzt dann den Code im Container (`.env`,
-`.venv` und `data/` bleiben erhalten) und führt `deploy/update.sh` aus (Abhängigkeiten,
-Migrationen, Neustart).
+**Aus einem lokalen Checkout:** Liegt das Repository auf dem Host
+(`git clone … /root/exaMaru`), kannst du das Skript auch direkt starten:
+`bash /root/exaMaru/deploy/pve/examaru-lxc.sh [update <CTID>]`. Dann wird der committete
+Stand des Checkouts verwendet (`git archive HEAD`) und nichts heruntergeladen.
 
 > Ein Entwurf für die Aufnahme in die PVE Community Scripts selbst liegt unter
 > `deploy/community-scripts/`.
@@ -174,7 +191,7 @@ http:
 
 ## 6. Update
 
-Vom Proxmox-Host aus (empfohlen, siehe Abschnitt 1): `bash deploy/pve/examaru-lxc.sh update <CTID>`.
+Empfohlen: den Einzeiler aus Abschnitt 1 in der Container-Konsole erneut ausführen (oder `… -- update <CTID>` auf dem Host).
 
 Im Container (nur bei Installation per `git clone` im Container):
 
