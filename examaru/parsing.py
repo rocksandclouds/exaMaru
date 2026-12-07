@@ -90,8 +90,10 @@ class ParsedQuestion:
     content_hash: str = ""
 
 
-def clean_ws(value: str | None) -> str:
-    return _WS_RE.sub(" ", (value or "").replace("\xa0", " ")).strip()
+def clean_ws(value: Any) -> str:
+    if value is None:
+        return ""
+    return _WS_RE.sub(" ", str(value).replace("\xa0", " ")).strip()
 
 
 def normalize_letters(value: str | None, valid: set[str] | None = None) -> str:
