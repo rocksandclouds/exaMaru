@@ -203,3 +203,5 @@ kbd { font: 600 .7rem/1 ui-monospace, monospace; padding: .15rem .3rem; border-r
 .keys { padding-left: 1.2rem; }
 .keys li { margin: .3rem 0; }
 .progress-box { background: var(--bg); border-radius: 8px; padding: .75rem; }
+.table th.center { text-align: center; }
+.danger-zone { border-color: var(--bad); }

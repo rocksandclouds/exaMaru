@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Service{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "admin/_nav.html" %}
+<p class="muted small">Alle Aktionen führen zuerst auf eine Bestätigungsseite, die zeigt, was genau gelöscht wird.
+  Gelöschtes lässt sich nur aus einem Backup wiederherstellen (<code>/opt/examaru/deploy/restore.sh</code>).</p>
+
+<section class="card">
+  <h2>Prüfung löschen</h2>
+  <p class="muted small">Löscht die Prüfung mit allen Fragen, Antwort-Korrekturen, Bildern, Importberichten und den
+    Lernständen aller Benutzer zu dieser Prüfung. Ein erneuter Import legt sie wieder an (ohne Lernstände).</p>
+  {% if exams %}
+  <form method="get" action="/admin/service/confirm" class="start-form">
+    <input type="hidden" name="action" value="exam">
+    <label>Prüfung
+      <select name="exam_id" required>{% for e in exams %}<option value="{{ e.id }}">{{ e.label }}</option>{% endfor %}</select>
+    </label>
+    <button class="btn btn-bad">Weiter …</button>
+  </form>
+  {% else %}<p class="muted">Keine Prüfungen.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Bild-Daten löschen</h2>
+  <p class="muted small">Löscht die gespeicherten Bilder und setzt den Nachlade-Status zurück, sodass sie unter
+    „Daten nachladen“ neu geladen werden können. Fragen, Lernstände und E-Mail-Adressen bleiben erhalten.</p>
+  <form method="get" action="/admin/service/confirm" class="start-form">
+    <input type="hidden" name="action" value="images">
+    <label>Prüfung
+      <select name="exam_id">
+        <option value="">Alle Prüfungen</option>
+        {% for e in exams %}<option value="{{ e.id }}">{{ e.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <button class="btn btn-bad">Weiter …</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Lernfortschritt eines Benutzers löschen</h2>
+  <p class="muted small">Löscht Fächer, Zähler, ausgeblendete Fragen („Weiß ich“), Lernrunden und Statistik des
+    Benutzers. Der Benutzer selbst, die Fragen und die Antwort-Korrekturen bleiben erhalten.</p>
+  <form method="get" action="/admin/service/confirm" class="start-form">
+    <input type="hidden" name="action" value="progress">
+    <label>Benutzer
+      <select name="user_id" required>{% for u in users %}<option value="{{ u.id }}">{{ u.username }}</option>{% endfor %}</select>
+    </label>
+    <label>Prüfung
+      <select name="exam_id">
+        <option value="">Alle Prüfungen</option>
+        {% for e in exams %}<option value="{{ e.id }}">{{ e.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <button class="btn btn-bad">Weiter …</button>
+  </form>
+</section>
+{% endblock %}

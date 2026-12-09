@@ -130,12 +130,14 @@ examaru/
   images.py      Bilder nachladen
   auth.py        Passwort-Hashing, Benutzer
   stats.py       Statistiken
+  service.py     Service: Prüfung / Bild-Daten / Lernfortschritt löschen (je *_counts + Aktion)
   cli.py         CLI `examaru …`
   web/
     app.py       App-Factory (Middleware, Router) – `examaru.web.app:app`
     common.py    Templates, render(), Abhängigkeiten (get_db, current_user, admin_user),
                  Origin-Check. Routen importieren NUR hieraus (sonst Zirkelimport!)
     routes_*.py  auth / study (Lernen, Ausgeblendet, Statistik, Medien) / admin
+                 (Admin-Reiter: Fragen, Import, Daten nachladen, Benutzer, Service)
     templates/   Jinja2 (admin/ für Verwaltung), static/ (app.css, app.js)
 alembic/         Migrationen
 deploy/          install.sh, update.sh, backup.sh, systemd-Units, Community-Script-Entwurf
@@ -168,6 +170,17 @@ tests/           pytest
   `select_pending` nimmt Fragen mit Platzhalter und `emails IS NULL` auch ohne `--force` mit.
 * Anzeige: Filter `qtext(images)` ersetzt den n-ten Platzhalter `[….png]` durch das
   Fragebild mit `position` n; übrige Bilder folgen unter dem Text.
+
+## Service (Verwaltung → Service, `examaru/service.py`)
+
+* Prüfung löschen (inkl. Fragen, Korrekturen, Bilder, Importberichte, Lernstände aller
+  Benutzer), Bild-Daten löschen (pro Prüfung/alle; Status zurück auf offen, E-Mails bleiben),
+  Lernfortschritt eines Benutzers löschen (pro Prüfung/alle; inkl. ausgeblendet, Runden,
+  Statistik).
+* Ablauf: Auswahl → Bestätigungsseite mit Zählern (`*_counts`) → Eingabe des Prüfungscodes
+  bzw. Benutzernamens (`ALLE` für alle Bilder) → POST `/admin/service/run`. Löschen per
+  Core-`DELETE` über die `ON DELETE CASCADE`-Fremdschlüssel; nicht mehr referenzierte
+  Mediendateien werden entfernt (`cleanup_media`). Gesperrt, solange das Nachladen läuft.
 
 ## Konventionen
 

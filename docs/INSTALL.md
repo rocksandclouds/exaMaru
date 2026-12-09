@@ -136,9 +136,9 @@ Ein Beispiel für einen automatischen Import aus dem Scraper-Container: Das Scra
 Verzeichnis per Bind-Mount oder NFS nach `/srv/scraper` einhängen und einen Timer anlegen,
 der `examaru import /srv/scraper/*questions.json` ausführt.
 
-## 4. Bilder nachladen
+## 4. Daten nachladen (Bilder, E-Mail-Adressen)
 
-Der Scraper speichert nur Text. Unter Admin → Bilder (oder per
+Der Scraper speichert nur Text. Unter **Verwaltung → Daten nachladen** (oder per
 `examaru images fetch [--exam SC-300] [--retry-errors] [--force] [--limit N]`) lädt
 exaMaru die Original-Seiten und speichert die Abbildungen unter `/opt/examaru/data/media`.
 
@@ -161,7 +161,7 @@ angezeigtes Bild in neuem Tab öffnen und die Nummer aus der Adresse ablesen. ex
 erkennt sie auch selbst, sobald eine abgerufene Seite ein solches Bild enthält.
 
 Medien-ID unter **Verwaltung → Import → Prüfungen** eintragen. Die Fragen mit Platzhaltern
-sind danach wieder „offen“, und unter **Verwaltung → Bilder** reicht „nur noch nicht
+sind danach wieder „offen“, und unter **Verwaltung → Daten nachladen** reicht „nur noch nicht
 geprüfte“. Per CLI geht es mit
 `examaru images fetch --exam SC-300 --media-id 04262`.
 
@@ -194,7 +194,7 @@ Wenn die Testfragen `ok` melden, den letzten Befehl ohne `--limit 5` wiederholen
 vorher mit Fehler abgebrochen sind, zusätzlich mit `--retry-errors`. Fehlt eine Seite im
 Cache, bekommt die Frage den Status „Fehler: Seite nicht im Scraper-Cache“.
 
-Damit auch der Knopf unter Admin → Bilder den Cache nutzt, `EXAMARU_SCRAPER_CACHE_DIR`
+Damit auch der Knopf unter Verwaltung → Daten nachladen den Cache nutzt, `EXAMARU_SCRAPER_CACHE_DIR`
 in der `.env` auf das Verzeichnis setzen. Es muss dauerhaft liegen (nicht unter `/tmp`) und
 für den Benutzer `examaru` lesbar sein.
 
@@ -282,6 +282,21 @@ examaru user list
 ```
 
 Benutzer lassen sich auch im Web unter Admin → Benutzer verwalten.
+
+### Service: Daten löschen
+
+Unter **Verwaltung → Service**:
+
+* **Prüfung löschen**: mit allen Fragen, Antwort-Korrekturen, Bildern, Importberichten und
+  den Lernständen aller Benutzer. Ein erneuter Import legt sie wieder an.
+* **Bild-Daten löschen**: für eine oder alle Prüfungen. Die Fragen sind danach unter
+  „Daten nachladen“ wieder offen.
+* **Lernfortschritt eines Benutzers löschen**: für eine oder alle Prüfungen, inklusive
+  ausgeblendeter Fragen, Lernrunden und Statistik.
+
+Vor jedem Löschen zeigt eine Bestätigungsseite, was genau gelöscht wird. Zur Bestätigung
+musst du den Prüfungscode bzw. Benutzernamen eintippen. Rückgängig machen geht nur über
+ein Backup (Abschnitt 7).
 
 ## 9. Konfiguration (`/opt/examaru/.env`)
 

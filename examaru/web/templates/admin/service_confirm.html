@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "admin/_nav.html" %}
+<section class="card danger-zone">
+  <h2>{{ title }}?</h2>
+  <p>Es wird gelöscht: <strong>{{ description }}</strong>.</p>
+  {% set shown = counts.items()|selectattr(1)|list %}
+  {% if shown %}
+  <table class="table compact">
+    <tbody>
+    {% for key, n in shown %}<tr><td>{{ labels.get(key, key) }}</td><td class="num">{{ n }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Es gibt dazu keine gespeicherten Daten.</p>
+  {% endif %}
+  <p class="bad"><strong>Das lässt sich nicht rückgängig machen</strong> (nur über ein Backup).</p>
+  <form method="post" action="/admin/service/run" class="start-form">
+    <input type="hidden" name="action" value="{{ action }}">
+    <input type="hidden" name="exam_id" value="{{ exam.id if exam else '' }}">
+    <input type="hidden" name="user_id" value="{{ target.id if target else '' }}">
+    <label><span>Zur Bestätigung <code>{{ word }}</code> eingeben</span>
+      <input name="confirm" required autocomplete="off" autocapitalize="off" spellcheck="false">
+    </label>
+    <button class="btn btn-bad">Endgültig löschen</button>
+    <a class="btn" href="/admin/service">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}

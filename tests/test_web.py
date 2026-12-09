@@ -179,10 +179,16 @@ def test_admin_users_and_password(client, db):
     login(client, "admin", "newpass123")
 
 
-def test_images_page(client):
+def test_images_page(client, db):
     login(client)
     upload(client)
-    assert "Bilder nachladen" in client.get("/admin/images").text
+    q = db.query(Question).filter_by(number=1).one()
+    q.text += " Shared by [email protected]."
+    db.commit()
+    page = client.get("/admin/images").text
+    assert "Daten nachladen" in page and "E-Mail-Adressen" in page
+    # one question with a hidden address, not tried yet
+    assert re.search(r'<td class="num">1</td><td class="num">0</td><td class="num">0</td></tr>', page)
 
 
 def test_healthz(client):

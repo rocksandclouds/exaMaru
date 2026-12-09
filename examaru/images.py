@@ -337,6 +337,7 @@ class FetchProgress:
     ok: int = 0
     none: int = 0
     error: int = 0
+    emails: int = 0  # e-mail addresses restored in this run
     current: str = ""
     last_error: str = ""
     running: bool = False
@@ -382,7 +383,10 @@ def run_fetch(
                 if question is None:
                     continue
                 progress.current = f"{question.sort_label} ({question.url})"
+                emails_before = question.emails
                 status = fetch_for_question(session, question, client, settings, cache)
+                if not emails_before and question.emails:
+                    progress.emails += len(question.emails)
                 if status == "error":
                     progress.last_error = f"{question.sort_label}: {question.images_error}"
                     progress.errors = (progress.errors + [progress.last_error])[-20:]
@@ -481,7 +485,8 @@ def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: i
         return 1
 
     def report(p: FetchProgress) -> None:
-        print(f"[{p.done}/{p.total}] ok={p.ok} ohne Bilder={p.none} Fehler={p.error}"
+        print(f"[{p.done}/{p.total}] ok={p.ok} ohne Bilder={p.none} Fehler={p.error} "
+              f"E-Mails={p.emails}"
               + (f"  – {p.last_error}" if p.last_error and p.error else ""), flush=True)
         p.last_error = ""
 
@@ -493,5 +498,5 @@ def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: i
         print("abgebrochen")
         return 130
     print(f"Fertig: {progress.done} geprüft, {progress.ok} mit Bildern, {progress.none} ohne, "
-          f"{progress.error} Fehler")
+          f"{progress.error} Fehler, {progress.emails} E-Mail-Adressen wiederhergestellt")
     return 0 if not progress.error else 2

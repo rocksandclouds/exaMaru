@@ -1,20 +1,26 @@
 {% extends "base.html" %}
-{% block title %}Bilder{% endblock %}
+{% block title %}Daten nachladen{% endblock %}
 {% block content %}
 <h1>Admin</h1>
 {% include "admin/_nav.html" %}
 <section class="card">
-  <h2>Bilder nachladen</h2>
-  <p class="muted small">Der Scraper speichert nur Text. Hier werden die Original-Seiten erneut geladen und
-    Abbildungen (Exhibits, Hotspot-/Drag-&amp;-Drop-Lösungen) gespeichert. Zwischen den Seiten wird
-    {{ settings.image_fetch_delay_seconds }} s gewartet (<code>EXAMARU_IMAGE_FETCH_DELAY_SECONDS</code>).
-    ExamTopics kann automatisierte Zugriffe blockieren – dann erscheinen Fehler, die später erneut versucht werden können.</p>
-  <p class="muted small">Platzhalter wie <code>[sampleXML/xmlfile-15_4.png]</code> im Fragetext werden über die
-    <strong>Medien-ID</strong> der Prüfung aufgelöst (Admin → Import → Prüfungen). Nach dem Setzen der Medien-ID
-    sind die betroffenen Fragen wieder „offen“.</p>
+  <h2>Daten nachladen</h2>
+  <p class="muted small">Der Scraper speichert nur Text. exaMaru lädt dazu die Original-Seite jeder Frage
+    (bzw. liest sie aus dem Scraper-Cache) und ergänzt:</p>
+  <ul class="small muted">
+    <li><strong>Bilder</strong>: Exhibits im Fragetext und Lösungsbilder von Hotspot-/Drag-&amp;-Drop-Fragen.
+      Platzhalter wie <code>[sampleXML/xmlfile-15_4.png]</code> werden über die <strong>Medien-ID</strong>
+      der Prüfung aufgelöst (Verwaltung → Import → Prüfungen).</li>
+    <li><strong>E-Mail-Adressen</strong>: ExamTopics versteckt sie („[email protected]“); sie werden aus der
+      Seite entschlüsselt und im Fragetext angezeigt. Aus Bildern wird kein Text gelesen.</li>
+  </ul>
+  <p class="muted small">Zwischen den Seiten wird {{ settings.image_fetch_delay_seconds }} s gewartet
+    (<code>EXAMARU_IMAGE_FETCH_DELAY_SECONDS</code>). ExamTopics kann automatisierte Zugriffe blockieren –
+    dann erscheinen Fehler, die später erneut versucht werden können. „Nur noch nicht geprüfte“ umfasst auch
+    Fragen, deren E-Mail-Adressen noch fehlen.</p>
   {% if job.running %}
   <div class="progress-box" data-autorefresh="4000">
-    <p><strong>Läuft</strong> ({{ p.exam_label }}): {{ p.done }} / {{ p.total }} · mit Bildern {{ p.ok }} · ohne {{ p.none }} · Fehler {{ p.error }}</p>
+    <p><strong>Läuft</strong> ({{ p.exam_label }}): {{ p.done }} / {{ p.total }} · mit Bildern {{ p.ok }} · ohne {{ p.none }} · Fehler {{ p.error }} · E-Mail-Adressen {{ p.emails }}</p>
     <div class="progress"><span style="width: {{ (p.done / p.total * 100) if p.total else 0 }}%"></span></div>
     <p class="small muted">{{ p.current }}</p>
     {% if p.last_error %}<p class="small bad">{{ p.last_error }}</p>{% endif %}
@@ -22,7 +28,7 @@
   </div>
   {% else %}
     {% if p.finished_at %}
-    <p class="small">Letzter Lauf ({{ p.exam_label }}, {{ p.finished_at|dt }}): {{ p.done }} / {{ p.total }} geprüft · mit Bildern {{ p.ok }} · ohne {{ p.none }} · Fehler {{ p.error }}{% if p.stopped %} · gestoppt{% endif %}</p>
+    <p class="small">Letzter Lauf ({{ p.exam_label }}, {{ p.finished_at|dt }}): {{ p.done }} / {{ p.total }} geprüft · mit Bildern {{ p.ok }} · ohne {{ p.none }} · Fehler {{ p.error }} · E-Mail-Adressen {{ p.emails }}{% if p.stopped %} · gestoppt{% endif %}</p>
     {% endif %}
   <form method="post" action="/admin/images/start" class="start-form">
     <label>Prüfung
@@ -45,14 +51,22 @@
 </section>
 <section class="card">
   <h2>Stand</h2>
+  <div class="table-wrap">
   <table class="table">
-    <thead><tr><th>Prüfung</th><th class="num">offen</th><th class="num">mit Bildern</th><th class="num">ohne Bilder</th><th class="num">Fehler</th></tr></thead>
+    <thead>
+      <tr><th rowspan="2">Prüfung</th><th colspan="4" class="center">Bilder (Fragen)</th><th colspan="3" class="center">E-Mail-Adressen (Fragen)</th></tr>
+      <tr><th class="num">offen</th><th class="num">mit Bildern</th><th class="num">ohne Bilder</th><th class="num">Fehler</th>
+          <th class="num">offen</th><th class="num">wiederhergestellt</th><th class="num">nicht gefunden</th></tr>
+    </thead>
     <tbody>
     {% for e in per_exam %}
-    <tr><td>{{ e.exam.label }}</td><td class="num">{{ e.pending }}</td><td class="num">{{ e.ok }}</td><td class="num">{{ e.none }}</td><td class="num {{ 'bad' if e.error }}">{{ e.error }}</td></tr>
-    {% else %}<tr><td colspan="5" class="muted">Keine Fragen.</td></tr>{% endfor %}
+    <tr><td>{{ e.exam.label }}{% if e.exam.media_id %} <span class="small muted">· Medien-ID {{ e.exam.media_id }}</span>{% endif %}</td>
+      <td class="num">{{ e.pending }}</td><td class="num">{{ e.ok }}</td><td class="num">{{ e.none }}</td><td class="num {{ 'bad' if e.error }}">{{ e.error }}</td>
+      <td class="num">{{ e.mail_pending }}</td><td class="num">{{ e.mail_ok }}</td><td class="num">{{ e.mail_missing }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Keine Fragen.</td></tr>{% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 {% if errors %}
 <section class="card">
