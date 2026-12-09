@@ -314,3 +314,9 @@ def test_format_question_text_lead_and_note():
     out = format_question_text("HOTSPOT You have X. NOTE: Each correct selection is worth one point.")
     assert out.startswith("HOTSPOT\nYou have X.")
     assert "NOTE: Each correct" in out
+
+
+def test_format_question_text_arrow_bullets():
+    from examaru.web.common import format_question_text
+    out = format_question_text("objects: ➾ A device ➾ Users named User1")
+    assert out == "objects:\n➾ A device\n➾ Users named User1"

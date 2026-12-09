@@ -47,7 +47,7 @@ _PARA_RE = re.compile(
     r"The solution must|Solution:|Does this|Does the solution)\b)"
 )
 _LEAD_RE = re.compile(r"^(HOTSPOT|DRAG DROP|SIMULATION|CASE STUDY)\s*-?\s+")
-_BULLET_RE = re.compile(r"\s+(?=[•▪◦] )")
+_BULLET_RE = re.compile(r"\s+(?=[•▪◦➾➢►■] )")
 _IMG_PLACEHOLDER_RE = re.compile(r"\s*\[[^\[\]\s]+\.(?:png|jpe?g|gif|bmp|webp)\]\s*", re.I)
 
 
