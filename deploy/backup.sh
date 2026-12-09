@@ -3,6 +3,10 @@
 # Settings from /opt/examaru/.env: EXAMARU_BACKUP_DIR (default /var/backups/examaru),
 # EXAMARU_BACKUP_KEEP_DAYS (default 5), EXAMARU_DATA_DIR.
 set -Eeuo pipefail
+# pct exec passes the host locale (often not installed in the container) and cwd /root,
+# which sudo -u postgres cannot enter: use C.UTF-8 and / to avoid warnings.
+export LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=
+cd /
 APP_DIR="${EXAMARU_DIR:-/opt/examaru}"
 ENV_FILE="$APP_DIR/.env"
 

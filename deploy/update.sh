@@ -4,6 +4,10 @@
 #   EXAMARU_REF=v0.2.0 bash /opt/examaru/deploy/update.sh
 #   EXAMARU_SKIP_FETCH=1 …   code was already replaced (deploy/pve/examaru-lxc.sh update)
 set -Eeuo pipefail
+# pct exec passes the host locale (often not installed in the container) and cwd /root,
+# which sudo -u postgres cannot enter: use C.UTF-8 and / to avoid warnings.
+export LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=
+cd /
 APP_DIR="${EXAMARU_DIR:-/opt/examaru}"
 SKIP_FETCH="${EXAMARU_SKIP_FETCH:-0}"
 
