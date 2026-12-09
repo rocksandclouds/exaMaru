@@ -338,6 +338,11 @@ def images_start(request: Request, exam_id: int | None = Form(None), mode: str =
     from examaru.db import get_sessionmaker
     from examaru.images import job
 
+    from examaru.scrape import job as scrape_job
+
+    if scrape_job.running:
+        flash(request, "Ein Scraper-Lauf ist aktiv – er lädt die Daten anschließend selbst nach.", "error")
+        return redirect("/admin/images")
     exam = db.get(Exam, exam_id) if exam_id else None
     started = job.start(get_sessionmaker(), exam, retry_errors=mode in ("retry", "all"),
                         force=mode == "all")
@@ -353,6 +358,66 @@ def images_stop(request: Request, user: User = Depends(admin_user)):
     job.stop()
     flash(request, "Nachladen wird nach der aktuellen Frage gestoppt.", "info")
     return redirect("/admin/images")
+
+
+# ---------------------------------------------------------------------- scrape
+
+
+@router.get("/scrape")
+def scrape_page(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    from examaru import scrape
+
+    exams = db.scalars(select(Exam).order_by(Exam.code)).all()
+    return render(request, "admin/scrape.html", {
+        "job": scrape.job, "p": scrape.job.progress, "exams": exams,
+        "available": scrape.scraper_available(), "dirs": scrape.scraper_dirs(),
+    })
+
+
+@router.post("/scrape/start")
+def scrape_start(request: Request, provider: str = Form(""), exam: str = Form(""),
+                 fetch_data: str = Form(""), continue_incomplete: str = Form(""),
+                 user: User = Depends(admin_user)):
+    from examaru import scrape
+    from examaru.db import get_sessionmaker
+    from examaru.images import job as images_job
+
+    if not scrape.scraper_available():
+        flash(request, "Der Scraper ist nicht installiert.", "error")
+        return redirect("/admin/scrape")
+    if images_job.running:
+        flash(request, "Das Daten-Nachladen läuft gerade – bitte warten oder stoppen.", "error")
+        return redirect("/admin/scrape")
+    try:
+        started = scrape.job.start(get_sessionmaker(), provider, exam,
+                                   continue_incomplete=bool(continue_incomplete),
+                                   fetch_data=bool(fetch_data), user_id=user.id)
+    except scrape.ScrapeError as exc:
+        flash(request, str(exc), "error")
+        return redirect("/admin/scrape")
+    flash(request, "Scraper gestartet." if started else "Es läuft bereits ein Scraper-Lauf.",
+          "info" if started else "error")
+    return redirect("/admin/scrape")
+
+
+@router.post("/scrape/stop")
+def scrape_stop(request: Request, user: User = Depends(admin_user)):
+    from examaru.scrape import job
+
+    job.stop()
+    flash(request, "Scraper wird gestoppt.", "info")
+    return redirect("/admin/scrape")
+
+
+@router.get("/scrape/log")
+def scrape_log(request: Request, user: User = Depends(admin_user)):
+    from fastapi.responses import PlainTextResponse
+
+    from examaru.scrape import scraper_dirs
+
+    path = scraper_dirs()["log"]
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "(kein Protokoll)"
+    return PlainTextResponse(text[-200_000:])
 
 
 # ---------------------------------------------------------------------- service
@@ -442,7 +507,9 @@ def service_run(request: Request, action: str = Form(...), exam_id: str = Form("
         flash(request, f"Bestätigung stimmt nicht – bitte „{word}“ eingeben. Nichts wurde gelöscht.",
               "error")
         return redirect(back)
-    if action in ("exam", "images") and job.running:
+    from examaru.scrape import job as scrape_job
+
+    if action in ("exam", "images") and (job.running or scrape_job.running):
         flash(request, "Das Daten-Nachladen läuft gerade – bitte erst stoppen. Nichts wurde gelöscht.",
               "error")
         return redirect(back)

@@ -9,7 +9,9 @@ User=examaru
 Group=examaru
 WorkingDirectory=/opt/examaru
 EnvironmentFile=/opt/examaru/.env
-# One worker only: the image fetcher runs as a background thread in the process.
+# Scraper: Camoufox browser and its profile data live below data/
+Environment=XDG_CACHE_HOME=/opt/examaru/data/.cache HOME=/opt/examaru/data
+# One worker only: image fetcher and scraper job run as background threads in the process.
 ExecStart=/opt/examaru/.venv/bin/uvicorn examaru.web.app:app --host ${EXAMARU_HOST} --port ${EXAMARU_PORT} --workers 1 --proxy-headers --forwarded-allow-ips ${EXAMARU_FORWARDED_ALLOW_IPS}
 Restart=on-failure
 RestartSec=5

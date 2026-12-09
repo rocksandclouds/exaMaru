@@ -111,7 +111,7 @@ def test_oneliner_downloads_code_and_creates_container(env):
     assert "pveam download local debian-12-standard_12.7-1_amd64.tar.zst" in log
     create = pct_create_line(tmp)
     assert "pct create 123 local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst" in create
-    for part in ("--unprivileged 1", "--features nesting=1", "--memory 1024", "--rootfs local:4",
+    for part in ("--unprivileged 1", "--features nesting=1", "--memory 2048", "--rootfs local:8",
                  "name=eth0,bridge=vmbr0,ip=dhcp", "--tags examaru"):
         assert part in create
     assert "EXAMARU_SKIP_FETCH=1 bash /opt/examaru/deploy/install.sh" in log

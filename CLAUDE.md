@@ -25,6 +25,7 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 | Konfiguration | `.env` / Umgebungsvariablen mit Präfix `EXAMARU_` (`examaru/config.py`) | keine Geheimnisse im Repo |
 | Karteikasten | **rundenbasiert**, 5 Fächer, Intervalle in Runden `1,2,4,8,16` (ENV), Rundengröße 20 | Wunsch Nutzer |
 | Bilder | Nachladen per CLI/Admin aus der Original-URL, Ablage in `EXAMARU_DATA_DIR/media` | Scraper liefert nur Text |
+| Scraper | Fork [rocksandclouds/examtopics-scraper](https://github.com/rocksandclouds/examtopics-scraper) als Extra `.[scraper]` (Tarball, auf Commit gepinnt, kein Auto-Update), läuft als Subprozess `python -m examtopics.cli`; Camoufox via `deploy/scraper-browser.sh` (`XDG_CACHE_HOME=data/.cache`) | Nutzerwunsch: Scrapen direkt im Container |
 | Backup | `pg_dump -Fc` per systemd-Timer, Aufbewahrung `EXAMARU_BACKUP_KEEP_DAYS` (Default 5) | Nutzer sichert zusätzlich per PVE |
 
 ## Datenaufbereitung (`examaru/parsing.py`)
@@ -130,6 +131,7 @@ examaru/
   images.py      Bilder nachladen
   auth.py        Passwort-Hashing, Benutzer
   stats.py       Statistiken
+  scrape.py      Scraper-Lauf (Subprozess) → Import → Daten nachladen aus dem Scraper-Cache
   service.py     Service: Prüfung / Bild-Daten / Lernfortschritt löschen (je *_counts + Aktion)
   cli.py         CLI `examaru …`
   web/
@@ -137,7 +139,7 @@ examaru/
     common.py    Templates, render(), Abhängigkeiten (get_db, current_user, admin_user),
                  Origin-Check. Routen importieren NUR hieraus (sonst Zirkelimport!)
     routes_*.py  auth / study (Lernen, Ausgeblendet, Statistik, Medien) / admin
-                 (Admin-Reiter: Fragen, Import, Daten nachladen, Benutzer, Service)
+                 (Admin-Reiter: Fragen, Scrapen, Import, Daten nachladen, Benutzer, Service)
     templates/   Jinja2 (admin/ für Verwaltung), static/ (app.css, app.js)
 alembic/         Migrationen
 deploy/          install.sh, update.sh, backup.sh, systemd-Units, Community-Script-Entwurf
@@ -171,6 +173,20 @@ tests/           pytest
 * Anzeige: Filter `qtext(images)` ersetzt den n-ten Platzhalter `[….png]` durch das
   Fragebild mit `position` n; übrige Bilder folgen unter dem Text.
 
+## Scrapen (`examaru/scrape.py`, Verwaltung → Scrapen, CLI `examaru scrape`)
+
+* Fork-CLI: `python -m examtopics.cli --provider P --exam E --output-dir … --cache-dir …
+  --status-file … [--continue-incomplete]`; Exit-Codes 0 vollständig, 1 Fehler,
+  2 unvollständig, 3 nichts gefunden. Status-JSON (`phase`, `pages_done/total`,
+  `questions_done/total`, `output`) wird gepollt, Ausgabe nach `data/scraper/scrape.log`.
+* Verzeichnisse unter `EXAMARU_DATA_DIR/scraper/` (`out`, `cache`, `status.json`, `lock`).
+  `flock` auf `lock` → nur ein Lauf gleichzeitig (Web + CLI).
+* Danach Import (Exit 2 → `is_partial`, `source="scrape"`), dann `run_fetch` mit
+  `ScraperCache(data/scraper/cache)` (`retry_errors=True`).
+* Web: Thread pro Prozess (`scrape.job`), wartet auf den Subprozess; gegenseitig gesperrt mit
+  dem Daten-Nachladen und den Service-Löschaktionen. Dienst-Neustart bricht den Lauf ab.
+* Fork-Version ändern: Commit-Hash in `pyproject.toml` (Extra `scraper`) anpassen.
+
 ## Service (Verwaltung → Service, `examaru/service.py`)
 
 * Prüfung löschen (inkl. Fragen, Korrekturen, Bilder, Importberichte, Lernstände aller
@@ -197,6 +213,8 @@ tests/           pytest
 
 ## Offene Punkte / Ideen
 
+* Camoufox-Fallback des Scrapers nicht im Container getestet (Download in der Cloud-Sitzung
+  gesperrt); der HTTP-Scan ist der Normalweg.
 * Community-Scripts-Entwurf und `examaru-lxc.sh` sind nicht auf echtem PVE getestet
   (keine PVE-Umgebung in der Cloud-Sitzung); `examaru-lxc.sh` wird in
   `tests/test_deploy_pve.py` gegen Stub-Befehle (`pct`, `pveam`, …) getestet,
@@ -230,3 +248,4 @@ cp .env.example .env   # anpassen
 9. [x] Statistik
 10. [x] Bilder nachladen
 11. [x] Deployment: install/update/backup, systemd, Community-Script-Entwurf, Doku
+12. [x] Scraper-Fork integriert (Reiter Scrapen, `examaru scrape`, Camoufox im Installer)

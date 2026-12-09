@@ -122,6 +122,13 @@ def cmd_images_fetch(args: argparse.Namespace) -> int:
                             limit=args.limit, cache_dir=args.cache, media_id=args.media_id)
 
 
+def cmd_scrape(args: argparse.Namespace) -> int:
+    from examaru.scrape import scrape_cli
+
+    return scrape_cli(args.provider, args.exam, continue_incomplete=not args.stop_incomplete,
+                      do_import=not args.no_import, fetch_data=not args.no_data)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="examaru", description="exaMaru Verwaltung")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -167,6 +174,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cache", metavar="DIR",
                    help="Seiten aus dem Scraper-Cache (.examtopics_cache) lesen statt neu laden")
     p.set_defaults(func=cmd_images_fetch)
+
+    p = sub.add_parser("scrape", help="Prüfung von ExamTopics scrapen, importieren, Daten nachladen")
+    p.add_argument("provider", help="Anbieter wie auf ExamTopics, z. B. microsoft, amazon")
+    p.add_argument("exam", help="Prüfungscode, z. B. SC-300")
+    p.add_argument("--no-import", action="store_true", help="nur scrapen, nicht importieren")
+    p.add_argument("--no-data", action="store_true",
+                   help="nach dem Import keine Bilder/E-Mail-Adressen nachladen")
+    p.add_argument("--stop-incomplete", action="store_true",
+                   help="bei unvollständiger Seitensuche keine Fragen laden")
+    p.set_defaults(func=cmd_scrape)
     return parser
 
 

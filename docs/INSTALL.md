@@ -15,13 +15,13 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/m
 Mit Einstellungen im Stil der Community Scripts:
 
 ```bash
-var_version=13 var_ram=2048 var_disk=8 bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/pve/examaru-lxc.sh)"
+var_version=13 var_ram=4096 var_disk=16 bash -c "$(curl -fsSL https://raw.githubusercontent.com/rocksandclouds/exaMaru/main/deploy/pve/examaru-lxc.sh)"
 ```
 
 Ablauf:
 
-1. Das Skript zeigt die **Standard-Einstellungen** an: nächste freie CT-ID, 1 CPU, 1024 MB
-   RAM, 512 MB Swap, 4 GB Disk auf dem ersten passenden Storage, Debian 12, `vmbr0`, DHCP,
+1. Das Skript zeigt die **Standard-Einstellungen** an: nächste freie CT-ID, 2 CPUs, 2048 MB
+   RAM, 512 MB Swap, 8 GB Disk (genug für den Scraper mit Camoufox-Browser) auf dem ersten passenden Storage, Debian 12, `vmbr0`, DHCP,
    Port 8000. Mit `e` (erweitert) lässt sich jeder Wert einzeln ändern.
 2. Es fragt das Root-Passwort des Containers ab (leer = nur Konsole bzw. `pct enter`) und
    das Passwort für den exaMaru-Admin (leer = zufällig).
@@ -38,7 +38,7 @@ Ablauf:
 | `var_ctid` | nächste freie ID | Container-ID |
 | `var_hostname` | `examaru` | Hostname |
 | `var_os` / `var_version` | `debian` / `12` | nur Debian, Version 12 oder 13 |
-| `var_cpu` / `var_ram` / `var_swap` / `var_disk` | `1` / `1024` / `512` / `4` | Ressourcen (MB bzw. GB) |
+| `var_cpu` / `var_ram` / `var_swap` / `var_disk` | `2` / `2048` / `512` / `8` | Ressourcen (MB bzw. GB) |
 | `var_container_storage` / `var_template_storage` | erster passender | Storages |
 | `var_brg` / `var_net` / `var_gateway` / `var_vlan` / `var_ns` | `vmbr0` / `dhcp` / – / – / – | Netzwerk (`var_net=192.168.1.50/24`) |
 | `var_pw` / `var_ssh_key_file` | – | Root-Passwort bzw. SSH-Public-Key-Datei |
@@ -110,7 +110,56 @@ Variablen: `EXAMARU_REF`, `EXAMARU_PORT`, `EXAMARU_ADMIN_USER`, `EXAMARU_ADMIN_P
 
 Danach ist die App unter `http://<container-ip>:8000` erreichbar.
 
-## 3. Fragen importieren
+## 3. Fragen scrapen und importieren
+
+### Direkt in exaMaru scrapen (empfohlen)
+
+exaMaru bringt den ExamTopics-Scraper mit (Fork
+[rocksandclouds/examtopics-scraper](https://github.com/rocksandclouds/examtopics-scraper),
+fest auf einen Commit gepinnt – keine automatische Aktualisierung; neue Scraper-Versionen
+kommen mit einem exaMaru-Update). Die Installation richtet ihn samt Camoufox-Browser ein
+(`deploy/scraper-browser.sh`; abschalten mit `EXAMARU_SCRAPER=0`).
+
+**Web:** Admin → **Scrapen** → Anbieter (z. B. `microsoft`) und Prüfungscode (`SC-300`)
+eintragen → Starten. Ablauf:
+
+1. Der Scraper läuft als eigener Prozess und durchsucht **alle** Diskussionsseiten des
+   Anbieters (Microsoft: > 1 500 Seiten, ca. 2 Stunden – absichtlich langsam, damit
+   ExamTopics nicht blockiert). Fortschritt und Protokoll stehen auf der Seite.
+2. Danach lädt er die Fragen-Seiten und schreibt `SC-300 questions.json` (bzw.
+   `SC-300 partial questions.json`, wenn Seiten fehlschlugen) nach
+   `/opt/examaru/data/scraper/out`.
+3. exaMaru importiert die Datei – eine unvollständige als **Teil-Import** (es wird nichts
+   archiviert).
+4. Optional werden Bilder und E-Mail-Adressen aus den bereits geladenen Seiten nachgeladen
+   (Cache `/opt/examaru/data/scraper/cache`, die Seiten werden nicht erneut abgerufen).
+
+Seiten werden zwischengespeichert (Diskussionslisten 24 h, Fragen 6 h): Ein erneuter Lauf nach
+einem Abbruch oder für eine weitere Prüfung desselben Anbieters ist deutlich schneller. Ein
+Neustart des Dienstes (z. B. Update) bricht einen laufenden Scrape ab.
+
+**CLI:**
+
+```bash
+examaru scrape microsoft SC-300                 # scrapen, importieren, Daten nachladen
+examaru scrape microsoft SC-300 --no-data       # ohne Bilder/E-Mail-Adressen
+examaru scrape microsoft SC-300 --no-import     # nur die JSON-Datei erzeugen
+```
+
+Rückgabewerte: `0` vollständig, `2` unvollständig (Teil-Import), `1` Fehler. Es läuft immer
+nur ein Scrape gleichzeitig (Web und CLI zusammen).
+
+**Bestehenden Container vergrößern** (Installation mit den alten Standardwerten 1 CPU /
+1 GB / 4 GB), auf dem PVE-Host:
+
+```bash
+pct set <CTID> --cores 2 --memory 2048
+pct resize <CTID> rootfs 8G
+```
+
+Danach wie gewohnt updaten (Abschnitt 6); das Update installiert Scraper und Browser mit.
+
+### JSON-Datei importieren
 
 **Web:** Admin → Import → Datei hochladen. Die Prüfung wird aus den Daten erkannt
 (`Exam SC-300 topic …`) oder aus dem Dateinamen abgeleitet. Bei Bedarf trägst du sie von
@@ -250,7 +299,8 @@ bash /opt/examaru/deploy/update.sh                 # neuester Stand des aktuelle
 EXAMARU_REF=v0.2.0 bash /opt/examaru/deploy/update.sh
 ```
 
-Ablauf: Backup → `git fetch` und Checkout → `pip install` → `alembic upgrade head` →
+Ablauf: Backup → `git fetch` und Checkout → `pip install` (inkl. Scraper und
+Camoufox-Browser, falls noch nicht vorhanden) → `alembic upgrade head` →
 systemd-Units aktualisieren → Neustart.
 
 ## 7. Backup & Wiederherstellung

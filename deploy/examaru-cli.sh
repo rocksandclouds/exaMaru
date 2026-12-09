@@ -13,7 +13,9 @@ for a in "$@"; do
     args+=("$a")
   fi
 done
+# Same browser location as the service (examaru scrape)
+export XDG_CACHE_HOME="$APP_DIR/data/.cache" HOME="$APP_DIR/data"
 if [[ $EUID -eq 0 ]]; then
-  exec runuser -u examaru -- "$APP_DIR/.venv/bin/examaru" "${args[@]}"
+  exec runuser -u examaru -- env XDG_CACHE_HOME="$XDG_CACHE_HOME" HOME="$HOME" "$APP_DIR/.venv/bin/examaru" "${args[@]}"
 fi
 exec "$APP_DIR/.venv/bin/examaru" "${args[@]}"

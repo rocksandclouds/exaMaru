@@ -9,7 +9,7 @@
 #   bash -c "$(curl -fsSL …/deploy/pve/examaru-lxc.sh)" -- update <CTID>
 #
 # Variables (community-scripts style; CT_* names work as well):
-#   var_ctid  var_hostname (examaru)  var_cpu (1)  var_ram (1024)  var_swap (512)  var_disk (4)
+#   var_ctid  var_hostname (examaru)  var_cpu (2)  var_ram (2048)  var_swap (512)  var_disk (8)
 #   var_os (debian)  var_version (12|13, default 12)  var_container_storage  var_template_storage
 #   var_brg (vmbr0)  var_net (dhcp | 192.168.1.50/24)  var_gateway  var_vlan  var_ns
 #   var_pw (root password)  var_ssh_key_file  var_onboot (1)  var_tags (examaru)
@@ -174,10 +174,10 @@ collect_settings() {
   [[ "${var_os:-debian}" == "debian" ]] || die "Nur var_os=debian wird unterstützt."
   CTID="${CTID:-${var_ctid:-$(pvesh get /cluster/nextid)}}"
   CT_HOSTNAME="${CT_HOSTNAME:-${var_hostname:-examaru}}"
-  CT_CORES="${CT_CORES:-${var_cpu:-1}}"
-  CT_RAM="${CT_RAM:-${var_ram:-1024}}"
+  CT_CORES="${CT_CORES:-${var_cpu:-2}}"
+  CT_RAM="${CT_RAM:-${var_ram:-2048}}"
   CT_SWAP="${CT_SWAP:-${var_swap:-512}}"
-  CT_DISK="${CT_DISK:-${var_disk:-4}}"
+  CT_DISK="${CT_DISK:-${var_disk:-8}}"
   CT_OS_VERSION="${CT_OS_VERSION:-${var_version:-12}}"
   CT_STORAGE="${CT_STORAGE:-${var_container_storage:-$(first_storage rootdir)}}"
   CT_TEMPLATE_STORAGE="${CT_TEMPLATE_STORAGE:-${var_template_storage:-$(first_storage vztmpl)}}"
