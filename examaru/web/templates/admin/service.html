@@ -1,5 +1,16 @@
 {% extends "base.html" %}
-{% block title %}Service{% endblock %}
+{% block title %}Service
+<section class="card">
+  <h2>Scraper-Cache leeren</h2>
+  <p class="muted small">Löscht die vom Scraper gespeicherten ExamTopics-Seiten
+    (derzeit {{ cache.cache_files }} Seiten, {{ cache.cache_mb }} MB). Fragen, Bilder und Lernstände bleiben erhalten.
+    Der nächste Scraper-Lauf muss danach alle Diskussionsseiten des Anbieters neu laden (Microsoft: ca. 2 Stunden).</p>
+  <form method="get" action="/admin/service/confirm" class="start-form">
+    <input type="hidden" name="action" value="cache">
+    <button class="btn btn-bad" {% if not cache.cache_files %}disabled{% endif %}>Weiter …</button>
+  </form>
+</section>
+{% endblock %}
 {% block content %}
 <h1>Admin</h1>
 {% include "admin/_nav.html" %}
@@ -53,6 +64,17 @@
       </select>
     </label>
     <button class="btn btn-bad">Weiter …</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Scraper-Cache leeren</h2>
+  <p class="muted small">Löscht die vom Scraper gespeicherten ExamTopics-Seiten
+    (derzeit {{ cache.cache_files }} Seiten, {{ cache.cache_mb }} MB). Fragen, Bilder und Lernstände bleiben erhalten.
+    Der nächste Scraper-Lauf muss danach alle Diskussionsseiten des Anbieters neu laden (Microsoft: ca. 2 Stunden).</p>
+  <form method="get" action="/admin/service/confirm" class="start-form">
+    <input type="hidden" name="action" value="cache">
+    <button class="btn btn-bad" {% if not cache.cache_files %}disabled{% endif %}>Weiter …</button>
   </form>
 </section>
 {% endblock %}

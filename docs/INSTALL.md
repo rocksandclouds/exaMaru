@@ -134,9 +134,23 @@ eintragen → Starten. Ablauf:
 4. Optional werden Bilder und E-Mail-Adressen aus den bereits geladenen Seiten nachgeladen
    (Cache `/opt/examaru/data/scraper/cache`, die Seiten werden nicht erneut abgerufen).
 
-Seiten werden zwischengespeichert (Diskussionslisten 24 h, Fragen 6 h): Ein erneuter Lauf nach
-einem Abbruch oder für eine weitere Prüfung desselben Anbieters ist deutlich schneller. Ein
-Neustart des Dienstes (z. B. Update) bricht einen laufenden Scrape ab.
+**Mehrere Prüfungen:** Im Feld Prüfungscode(s) mehrere Codes eintragen (`SC-300, SC-401, AZ-104`).
+Sie werden nacheinander gescrapt, importiert und nachgeladen. „Stoppen“ beendet die ganze
+Warteschlange.
+
+**Cache:** Die Diskussionsseiten werden standardmäßig **4 Wochen** gespeichert
+(`EXAMARU_SCRAPER_LIST_CACHE_HOURS=672`), die Fragen-Seiten 6 Stunden. Weitere Prüfungen
+desselben Anbieters und ein erneuter Lauf nach einem Abbruch überspringen damit die lange Suche.
+Der Reiter zeigt, wann die Diskussionsseiten eines Anbieters geladen wurden.
+
+* **Neue Fragen finden:** Ein alter Cache kennt keine Fragen, die ExamTopics seitdem
+  veröffentlicht hat. Dafür das Häkchen **„Diskussionsseiten neu laden“** setzen (CLI
+  `--refresh-listing`). Bei mehreren Prüfungen lädt nur die erste neu, die übrigen nutzen die
+  frischen Seiten.
+* **Cache leeren:** Verwaltung → Service → „Scraper-Cache leeren“ (mit Anzeige der Größe;
+  Fragen, Bilder und Lernstände bleiben erhalten).
+
+Ein Neustart des Dienstes (z. B. Update) bricht einen laufenden Scrape ab.
 
 **CLI:**
 
@@ -144,6 +158,8 @@ Neustart des Dienstes (z. B. Update) bricht einen laufenden Scrape ab.
 examaru scrape microsoft SC-300                 # scrapen, importieren, Daten nachladen
 examaru scrape microsoft SC-300 --no-data       # ohne Bilder/E-Mail-Adressen
 examaru scrape microsoft SC-300 --no-import     # nur die JSON-Datei erzeugen
+examaru scrape microsoft SC-300 SC-401 AZ-104   # mehrere nacheinander
+examaru scrape microsoft SC-300 --refresh-listing   # Diskussionsseiten neu laden (neue Fragen)
 ```
 
 Rückgabewerte: `0` vollständig, `2` unvollständig (Teil-Import), `1` Fehler. Es läuft immer
@@ -160,6 +176,10 @@ pct resize <CTID> rootfs 8G
 Danach wie gewohnt updaten (Abschnitt 6); das Update installiert Scraper und Browser mit.
 
 ### JSON-Datei importieren
+
+**Dateien im Container:** Admin → Import zeigt unter „Dateien im Container“ alle vom Scraper
+erzeugten Dateien (`/opt/examaru/data/scraper/out`) mit einem Knopf „Importieren“, z. B. nach
+`examaru scrape … --no-import` oder um eine Datei erneut einzuspielen.
 
 **Web:** Admin → Import → Datei hochladen. Die Prüfung wird aus den Daten erkannt
 (`Exam SC-300 topic …`) oder aus dem Dateinamen abgeleitet. Bei Bedarf trägst du sie von
@@ -369,6 +389,7 @@ ein Backup (Abschnitt 7).
 | `EXAMARU_MAX_UPLOAD_MB` | `50` | max. Größe beim Upload |
 | `EXAMARU_IMAGE_FETCH_DELAY_SECONDS` | `3` | Pause zwischen Seitenabrufen |
 | `EXAMARU_SCRAPER_CACHE_DIR` | – | HTML-Cache des Scrapers für das Bild-Nachladen |
+| `EXAMARU_SCRAPER_LIST_CACHE_HOURS` | `672` (4 Wochen) | so lange werden die Diskussionsseiten beim Scrapen wiederverwendet |
 | `EXAMARU_BACKUP_DIR` | `/var/backups/examaru` | Ziel der Backups |
 | `EXAMARU_BACKUP_KEEP_DAYS` | `5` | Aufbewahrung in Tagen |
 

@@ -229,3 +229,29 @@ def test_scrape_page_and_validation(client, monkeypatch):
     assert client.get("/admin/scrape/log").status_code == 200
     login(client, "learner", "learnpass1")
     assert client.get("/admin/scrape", follow_redirects=False).status_code in (303, 403)
+
+
+def test_import_local_file_and_clear_cache(client, tmp_path, monkeypatch):
+    from examaru import scrape
+    from examaru.config import Settings
+
+    settings = Settings(data_dir=tmp_path)
+    monkeypatch.setattr(scrape, "get_settings", lambda: settings)
+    dirs = scrape.scraper_dirs(settings)
+    dirs["out"].mkdir(parents=True)
+    dirs["cache"].mkdir(parents=True)
+    (dirs["out"] / "SC-300 questions.json").write_bytes(FIXTURE.read_bytes())
+    (dirs["cache"] / "a.html").write_text("x")
+    login(client)
+    assert "SC-300 questions.json" in client.get("/admin/imports").text
+    r = client.post("/admin/imports/local", data={"name": "SC-300 questions.json"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/admin/imports/")
+    r = client.post("/admin/imports/local", data={"name": "../etc.json"}, follow_redirects=True)
+    assert "Ungültiger Dateiname" in r.text
+    assert "1 Seiten" in client.get("/admin/service").text
+    assert "CACHE" in client.get("/admin/service/confirm?action=cache").text
+    r = client.post("/admin/service/run", data={"action": "cache", "confirm": "cache"},
+                    follow_redirects=True)
+    assert "Scraper-Cache geleert" in r.text and not (dirs["cache"] / "a.html").exists()
+    assert "Zwischengespeicherte" not in client.get("/admin/scrape").text

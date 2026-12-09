@@ -185,6 +185,14 @@ tests/           pytest
   `ScraperCache(data/scraper/cache)` (`retry_errors=True`).
 * Web: Thread pro Prozess (`scrape.job`), wartet auf den Subprozess; gegenseitig gesperrt mit
   dem Daten-Nachladen und den Service-Löschaktionen. Dienst-Neustart bricht den Lauf ab.
+* Warteschlange: mehrere Prüfungscodes (`parse_exams`, max. 20) werden in `ScrapeJob._run`
+  nacheinander abgearbeitet (`queue`, `results`, `pending`); CLI `examaru scrape P E1 E2 …`.
+* Cache der Diskussionsseiten `EXAMARU_SCRAPER_LIST_CACHE_HOURS` (Default 672 = 4 Wochen) →
+  `--list-cache-hours`; „Diskussionsseiten neu laden“ (`refresh_listing`) → `--list-cache-hours 0`
+  (Fork: TTL 0 = neu laden und speichern), nur für die erste Prüfung der Warteschlange.
+  Alter = mtime der gecachten Seite 1 (`listing_cache_time`); leeren unter Service (`clear_cache`).
+* Import → „Dateien im Container“ (`output_files`, POST `/admin/imports/local`, nur Dateinamen
+  aus `data/scraper/out`).
 * Fork-Version ändern: Commit-Hash in `pyproject.toml` (Extra `scraper`) anpassen.
 
 ## Service (Verwaltung → Service, `examaru/service.py`)
@@ -197,6 +205,7 @@ tests/           pytest
   bzw. Benutzernamens (`ALLE` für alle Bilder) → POST `/admin/service/run`. Löschen per
   Core-`DELETE` über die `ON DELETE CASCADE`-Fremdschlüssel; nicht mehr referenzierte
   Mediendateien werden entfernt (`cleanup_media`). Gesperrt, solange das Nachladen läuft.
+* Zusätzlich „Scraper-Cache leeren“ (Bestätigungswort `CACHE`, gesperrt während eines Scrapes).
 
 ## Konventionen
 

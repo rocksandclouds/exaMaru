@@ -125,8 +125,9 @@ def cmd_images_fetch(args: argparse.Namespace) -> int:
 def cmd_scrape(args: argparse.Namespace) -> int:
     from examaru.scrape import scrape_cli
 
-    return scrape_cli(args.provider, args.exam, continue_incomplete=not args.stop_incomplete,
-                      do_import=not args.no_import, fetch_data=not args.no_data)
+    return scrape_cli(args.provider, args.exams, continue_incomplete=not args.stop_incomplete,
+                      do_import=not args.no_import, fetch_data=not args.no_data,
+                      refresh_listing=args.refresh_listing)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -177,7 +178,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("scrape", help="Prüfung von ExamTopics scrapen, importieren, Daten nachladen")
     p.add_argument("provider", help="Anbieter wie auf ExamTopics, z. B. microsoft, amazon")
-    p.add_argument("exam", help="Prüfungscode, z. B. SC-300")
+    p.add_argument("exams", nargs="+", metavar="exam",
+                   help="ein oder mehrere Prüfungscodes, z. B. SC-300 SC-401 (nacheinander)")
+    p.add_argument("--refresh-listing", action="store_true",
+                   help="Diskussionsseiten neu laden statt aus dem Cache (findet neue Fragen)")
     p.add_argument("--no-import", action="store_true", help="nur scrapen, nicht importieren")
     p.add_argument("--no-data", action="store_true",
                    help="nach dem Import keine Bilder/E-Mail-Adressen nachladen")
