@@ -336,7 +336,7 @@ show_result() {
   else
     echo "   Admin-Benutzer:     $EXAMARU_ADMIN_USER (Passwort wie eingegeben)"
   fi
-  echo "   Fragen importieren: pct exec $CTID -- examaru import '/pfad/SC-300 questions.json'"
+  echo "   Fragen importieren: pct exec $CTID -- /usr/local/bin/examaru import '/pfad/SC-300 questions.json'"
   echo "   Update:             denselben Befehl in der Container-Konsole erneut ausführen"
 }
 

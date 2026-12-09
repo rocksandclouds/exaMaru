@@ -163,9 +163,10 @@ pct exec $SRC -- tar -czf /tmp/examtopics-cache.tgz -C /opt/examtopics-scraper .
 pct pull $SRC /tmp/examtopics-cache.tgz /tmp/examtopics-cache.tgz
 pct push $DST /tmp/examtopics-cache.tgz /tmp/examtopics-cache.tgz
 pct exec $DST -- tar -xzf /tmp/examtopics-cache.tgz -C /tmp
-pct exec $DST -- examaru images fetch --exam SC-300 --cache /tmp/.examtopics_cache --limit 5
+pct exec $DST -- /usr/local/bin/examaru images fetch --exam SC-300 --cache /tmp/.examtopics_cache --limit 5
 ```
 
+`pct exec` kennt `/usr/local/bin` nicht im Suchpfad, deshalb der volle Pfad.
 Wenn die Testfragen `ok` melden, den letzten Befehl ohne `--limit 5` wiederholen. Fragen, die
 vorher mit Fehler abgebrochen sind, zusätzlich mit `--retry-errors`. Fehlt eine Seite im
 Cache, bekommt die Frage den Status „Fehler: Seite nicht im Scraper-Cache“.
