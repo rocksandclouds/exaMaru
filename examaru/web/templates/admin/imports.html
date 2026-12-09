@@ -28,18 +28,24 @@
   <h2>Prüfungen</h2>
   {% if exams %}
   <table class="table">
-    <thead><tr><th>Code</th><th>Anzeigename</th></tr></thead>
+    <thead><tr><th>Code</th><th>Anzeigename · Medien-ID</th></tr></thead>
     <tbody>
     {% for e in exams %}
     <tr><td>{{ e.code }}</td><td>
       <form method="post" action="/admin/exams/{{ e.id }}" class="inline-form">
-        <input name="name" value="{{ e.name or '' }}" placeholder="{{ e.label }}">
+        <input name="name" value="{{ e.name or '' }}" placeholder="{{ e.label }}" aria-label="Name">
+        <input name="media_id" value="{{ e.media_id or '' }}" placeholder="Medien-ID" size="8"
+               inputmode="numeric" aria-label="Medien-ID" title="Ordner der Abbildungen auf ExamTopics: …/assets/media/exam-media/&lt;Medien-ID&gt;/…">
         <button class="btn small">Speichern</button>
       </form>
     </td></tr>
     {% endfor %}
     </tbody>
   </table>
+  <p class="small muted">Medien-ID: Ordner der Abbildungen auf ExamTopics
+    (<code>…/assets/media/exam-media/<strong>04262</strong>/0001500004.png</code>). Damit werden
+    Platzhalter wie <code>[sampleXML/xmlfile-15_4.png]</code> im Fragetext zu Bildern. Wird beim
+    Bilder-Nachladen automatisch erkannt, wenn eine Seite ein solches Bild enthält.</p>
   {% else %}<p class="muted">Noch keine Prüfungen.</p>{% endif %}
 </section>
 </div>

@@ -150,7 +150,22 @@ exaMaru die Original-Seiten und speichert die Abbildungen unter `/opt/examaru/da
 * Die Bilder erscheinen an der Stelle der Platzhalter im Fragetext. Lösungsbilder, z. B. bei
   Hotspot-Fragen, erscheinen erst nach „Antwort zeigen“.
 
-### Bilder aus dem Scraper-Cache (empfohlen)
+### Platzhalter `[sampleXML/xmlfile-15_4.png]`
+
+Bei älteren Fragen bindet ExamTopics die Abbildung nicht mehr ein, sondern zeigt nur diesen
+Text. Die Datei liegt aber noch unter
+`https://www.examtopics.com/assets/media/exam-media/<Medien-ID>/0001500004.png`
+(`15` und `4` auf je fünf Stellen). Die Medien-ID ist pro Prüfung fest, z. B. `04262` für
+SC-300. So findest du sie: eine solche Frage auf ExamTopics im Browser öffnen, ein dort
+angezeigtes Bild in neuem Tab öffnen und die Nummer aus der Adresse ablesen. exaMaru
+erkennt sie auch selbst, sobald eine abgerufene Seite ein solches Bild enthält.
+
+Medien-ID unter **Verwaltung → Import → Prüfungen** eintragen. Die Fragen mit Platzhaltern
+sind danach wieder „offen“, und unter **Verwaltung → Bilder** reicht „nur noch nicht
+geprüfte“. Per CLI geht es mit
+`examaru images fetch --exam SC-300 --media-id 04262`.
+
+### Bilder aus dem Scraper-Cache
 
 Der Scraper legt jede abgerufene Seite in `.examtopics_cache` ab. exaMaru kann die Seiten
 von dort lesen und muss dann nur noch die Bilddateien herunterladen. Das umgeht den

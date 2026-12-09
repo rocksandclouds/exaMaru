@@ -61,7 +61,8 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 ## Datenmodell (`examaru/models.py`)
 
 * `users` – id, username (unique), password_hash, is_admin, created_at, last_login_at
-* `exams` – id, code (unique, z. B. `SC-300`), vendor (aus URL, z. B. `microsoft`), name
+* `exams` – id, code (unique, z. B. `SC-300`), vendor (aus URL, z. B. `microsoft`), name,
+  media_id (Ordner `…/assets/media/exam-media/<media_id>/`, für Bild-Platzhalter)
 * `questions` – id, exam_id, **url (unique, fachlicher Schlüssel)**, topic, number,
   question_no, text, options (JSONB `{"A": "…"}`), kind, choose_count,
   community_answer (Buchstaben, z. B. `BD`, oder NULL), community_consensus (0..1 / NULL),
@@ -151,8 +152,13 @@ tests/           pytest
   `ScraperCache`, CLI `--cache DIR` bzw. `EXAMARU_SCRAPER_CACHE_DIR`. Dann wird nur das Bild
   geladen, die Seite nie (fehlt sie → Fehler „nicht im Scraper-Cache“).
 * `/assets/media/…` (alte Exhibit-URLs) gilt als Bild, andere `/assets/` nicht.
-* Anzeige: Filter `qtext(images)` ersetzt den n-ten Platzhalter `[….png]` durch das n-te
-  Fragebild (Reihenfolge `position`); übrige Bilder folgen unter dem Text.
+* Platzhalter `[sampleXML/xmlfile-P_N.png]` im Fragetext (ExamTopics hat dort kein `<img>`
+  mehr): URL `https://www.examtopics.com/assets/media/exam-media/<exam.media_id>/<P:05><N:05>.png`,
+  Bild mit Rolle `question` und `position` = Index des Platzhalters; Seitenbilder folgen danach.
+  `media_id` wird aus Seiten erkannt oder vom Admin gesetzt (setzt betroffene Fragen auf offen).
+  Teilweise geladene Fragen behalten Status `error` (erneut versuchbar).
+* Anzeige: Filter `qtext(images)` ersetzt den n-ten Platzhalter `[….png]` durch das
+  Fragebild mit `position` n; übrige Bilder folgen unter dem Text.
 
 ## Konventionen
 

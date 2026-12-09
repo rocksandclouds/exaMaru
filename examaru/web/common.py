@@ -58,23 +58,27 @@ def _img_tag(img, extra_class: str = "") -> Markup:
 
 
 def format_question_text(value: str | None, images=None) -> Markup:
-    """Question text for display. With ``images`` (question images in page order) the
-    n-th image placeholder becomes the n-th image; leftover images follow the text."""
+    """Question text for display. With ``images`` (question images) the n-th image
+    placeholder shows the image with position n; other images follow the text."""
     text = _LEAD_RE.sub(r"\1\n", value or "")
     text = _PARA_RE.sub("\n\n", text)
     text = _BULLET_RE.sub("\n", text)
     parts = _IMG_PLACEHOLDER_RE.split(text)
     images = list(images or [])
+    by_position = {getattr(img, "position", i): img for i, img in enumerate(images)}
+    used: set[int] = set()
     out = Markup("")
     for i, part in enumerate(parts):
         out += escape(part)
         if i < len(parts) - 1:
-            if i < len(images):
-                out += _img_tag(images[i])  # block element: no extra line breaks
+            img = by_position.get(i)
+            if img is not None:
+                used.add(id(img))
+                out += _img_tag(img)  # block element: no extra line breaks
             else:
                 out += Markup('\n<span class="img-ph">[Abbildung]</span>\n')
     out = Markup(out.strip())
-    rest = images[len(parts) - 1:]
+    rest = [img for img in images if id(img) not in used]
     if rest:
         out += Markup('<span class="q-images">') + Markup("").join(_img_tag(img) for img in rest) \
             + Markup("</span>")

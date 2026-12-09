@@ -9,6 +9,9 @@
     Abbildungen (Exhibits, Hotspot-/Drag-&amp;-Drop-Lösungen) gespeichert. Zwischen den Seiten wird
     {{ settings.image_fetch_delay_seconds }} s gewartet (<code>EXAMARU_IMAGE_FETCH_DELAY_SECONDS</code>).
     ExamTopics kann automatisierte Zugriffe blockieren – dann erscheinen Fehler, die später erneut versucht werden können.</p>
+  <p class="muted small">Platzhalter wie <code>[sampleXML/xmlfile-15_4.png]</code> im Fragetext werden über die
+    <strong>Medien-ID</strong> der Prüfung aufgelöst (Admin → Import → Prüfungen). Nach dem Setzen der Medien-ID
+    sind die betroffenen Fragen wieder „offen“.</p>
   {% if job.running %}
   <div class="progress-box" data-autorefresh="4000">
     <p><strong>Läuft</strong> ({{ p.exam_label }}): {{ p.done }} / {{ p.total }} · mit Bildern {{ p.ok }} · ohne {{ p.none }} · Fehler {{ p.error }}</p>
@@ -37,7 +40,7 @@
     </label>
     <button class="btn btn-primary">Starten</button>
   </form>
-  <p class="small muted">Per CLI: <code>examaru images fetch [--exam SC-300] [--retry-errors] [--force]</code></p>
+  <p class="small muted">Per CLI: <code>examaru images fetch [--exam SC-300] [--media-id 04262] [--retry-errors] [--force] [--cache DIR]</code></p>
   {% endif %}
 </section>
 <section class="card">

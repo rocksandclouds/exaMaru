@@ -220,14 +220,26 @@ def question_reviewed(qid: int, request: Request, back: str = Form(""),
 
 
 @router.post("/exams/{exam_id}")
-def exam_update(exam_id: int, request: Request, name: str = Form(""),
+def exam_update(exam_id: int, request: Request, name: str = Form(""), media_id: str = Form(""),
                 user: User = Depends(admin_user), db: Session = Depends(get_db)):
     exam = db.get(Exam, exam_id)
     if exam is None:
         raise HTTPException(404)
+    media_id = media_id.strip()
+    if media_id and not media_id.isdigit():
+        flash(request, "Medien-ID besteht nur aus Ziffern (z. B. 04262).", "error")
+        return redirect("/admin/imports")
     exam.name = name.strip() or None
+    msg = "Prüfung gespeichert."
+    if (media_id or None) != exam.media_id:
+        from examaru.images import reopen_placeholder_questions
+
+        exam.media_id = media_id or None
+        if exam.media_id:
+            count = reopen_placeholder_questions(db, exam.id)
+            msg += f" {count} Fragen mit Bild-Platzhaltern sind wieder offen (Admin → Bilder)."
     db.commit()
-    flash(request, "Prüfung gespeichert.", "success")
+    flash(request, msg, "success")
     return redirect("/admin/imports")
 
 

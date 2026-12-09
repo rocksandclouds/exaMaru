@@ -48,6 +48,9 @@ class Exam(Base):
     code: Mapped[str] = mapped_column(String(100), unique=True)
     vendor: Mapped[str | None] = mapped_column(String(100))
     name: Mapped[str | None] = mapped_column(String(255))
+    # Folder of old-style exhibits on ExamTopics (/assets/media/exam-media/<media_id>/…),
+    # needed to resolve '[sampleXML/xmlfile-15_4.png]' placeholders in the question text.
+    media_id: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     questions: Mapped[list[Question]] = relationship(back_populates="exam")

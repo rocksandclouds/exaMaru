@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -148,44 +149,116 @@ def _store_image(resp: httpx.Response, settings: Settings) -> tuple[str, str]:
     return name, ctype
 
 
+# '[sampleXML/xmlfile-15_4.png]' in the question text: ExamTopics lost the <img> for
+# old exhibits, but the file still exists as /assets/media/exam-media/<id>/0001500004.png.
+PLACEHOLDER_RE = re.compile(r"\[(?:[^\[\]\s]*/)?xmlfile-(\d+)_(\d+)\.(png|jpe?g|gif|bmp)\]", re.I)
+MEDIA_ID_RE = re.compile(r"/assets/media/exam-media/(\d+)/")
+EXAM_MEDIA_BASE = "https://www.examtopics.com/assets/media/exam-media"
+
+
+def placeholder_urls(text: str, media_id: str) -> list[str]:
+    """URLs for the image placeholders in a question text, in text order."""
+    return [f"{EXAM_MEDIA_BASE}/{media_id}/{int(page):05d}{int(idx):05d}.{ext.lower()}"
+            for page, idx, ext in PLACEHOLDER_RE.findall(text or "")]
+
+
+def detect_media_id(*texts: str) -> str | None:
+    for text in texts:
+        m = MEDIA_ID_RE.search(text or "")
+        if m:
+            return m.group(1)
+    return None
+
+
+def reopen_placeholder_questions(session: Session, exam_id: int) -> int:
+    """Mark questions with image placeholders as not yet checked (after a media id change)."""
+    questions = session.scalars(select(Question).where(
+        Question.exam_id == exam_id, Question.text.like("%xmlfile-%"))).all()
+    count = 0
+    for q in questions:
+        if PLACEHOLDER_RE.search(q.text or ""):
+            q.images_status = None
+            q.images_error = None
+            count += 1
+    return count
+
+
+def _load_page(question: Question, client: httpx.Client, settings: Settings,
+               cache: ScraperCache | None) -> tuple[str, str]:
+    if cache is not None:
+        html = cache.read(question.url)
+        if html is None:
+            raise FetchError("Seite nicht im Scraper-Cache")
+        page_url = question.url
+    else:
+        page = _request(client, question.url, settings)
+        html, page_url = page.text, str(page.url)
+    if is_blocked(html):
+        raise FetchError("von Anti-Bot-Schutz blockiert")
+    return html, page_url
+
+
 def fetch_for_question(session: Session, question: Question, client: httpx.Client,
                        settings: Settings | None = None, cache: ScraperCache | None = None) -> str:
     """Fetch images of one question. Returns the new images_status.
 
-    With ``cache`` the page is taken from the scraper cache only (no page request).
+    Images come from the discussion page (with ``cache`` read from the scraper cache
+    only) and from '[…xmlfile-P_N.png]' placeholders in the question text, which are
+    resolved with the exam's media id. The n-th placeholder gets position n.
     """
     settings = settings or get_settings()
+    errors: list[str] = []
+    found: list[tuple[str, str]] = []
+    html = ""
     try:
-        if cache is not None:
-            html = cache.read(question.url)
-            if html is None:
-                raise FetchError("Seite nicht im Scraper-Cache")
-            page_url = question.url
-        else:
-            page = _request(client, question.url, settings)
-            html, page_url = page.text, str(page.url)
-        if is_blocked(html):
-            raise FetchError("von Anti-Bot-Schutz blockiert")
+        html, page_url = _load_page(question, client, settings, cache)
         found = extract_image_urls(html, page_url)
-        stored: list[QuestionImage] = []
-        positions = {"question": 0, "answer": 0}
-        for role, url in found:
-            time.sleep(settings.image_fetch_delay_seconds / 4)
-            name, ctype = _store_image(_request(client, url, settings), settings)
-            stored.append(QuestionImage(role=role, position=positions[role], source_url=url,
-                                        file_name=name, content_type=ctype))
-            positions[role] += 1
     except FetchError as exc:
+        errors.append(str(exc))
+
+    exam = question.exam
+    if exam is not None and not exam.media_id:
+        exam.media_id = detect_media_id(html, *(url for _, url in found))
+    placeholders = PLACEHOLDER_RE.findall(question.text or "")
+    planned: list[tuple[str, int, str]] = []  # (role, position, url)
+    if placeholders:
+        if exam is not None and exam.media_id:
+            planned += [("question", i, url)
+                        for i, url in enumerate(placeholder_urls(question.text, exam.media_id))]
+        else:
+            errors.append("Bild-Platzhalter im Text, aber keine Medien-ID für die Prüfung "
+                          "(Admin → Import → Prüfungen)")
+    seen = {url for _, _, url in planned}
+    positions = {"question": len(placeholders), "answer": 0}
+    for role, url in found:
+        if url in seen:
+            continue
+        seen.add(url)
+        planned.append((role, positions[role], url))
+        positions[role] += 1
+
+    stored: list[QuestionImage] = []
+    for role, position, url in planned:
+        time.sleep(settings.image_fetch_delay_seconds / 4)
+        try:
+            name, ctype = _store_image(_request(client, url, settings), settings)
+        except FetchError as exc:
+            errors.append(str(exc))
+            continue
+        stored.append(QuestionImage(role=role, position=position, source_url=url,
+                                    file_name=name, content_type=ctype))
+
+    question.images_checked_at = utcnow()
+    if errors and not stored:
         question.images_status = "error"
-        question.images_error = str(exc)[:1000]
-        question.images_checked_at = utcnow()
+        question.images_error = "; ".join(errors)[:1000]
         return "error"
     question.images.clear()
     session.flush()
     question.images.extend(stored)
-    question.images_status = "ok" if stored else "none"
-    question.images_error = None
-    question.images_checked_at = utcnow()
+    # Partly loaded (e.g. one exhibit missing) still counts as error so it can be retried.
+    question.images_status = "error" if errors else ("ok" if stored else "none")
+    question.images_error = "; ".join(errors)[:1000] if errors else None
     return question.images_status
 
 
@@ -337,7 +410,7 @@ job = ImageFetchJob()
 
 
 def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: int | None,
-                     cache_dir: str | None = None) -> int:
+                     cache_dir: str | None = None, media_id: str | None = None) -> int:
     from examaru.db import get_sessionmaker
 
     try:
@@ -355,6 +428,19 @@ def fetch_images_cli(exam: str | None, retry_errors: bool, force: bool, limit: i
                 print(f"Prüfung '{exam}' nicht gefunden")
                 return 1
             exam_id = found.id
+            if media_id:
+                if not media_id.isdigit():
+                    print("Medien-ID besteht nur aus Ziffern (z. B. 04262)")
+                    return 1
+                if found.media_id != media_id:
+                    found.media_id = media_id
+                    reopened = reopen_placeholder_questions(session, found.id)
+                    session.commit()
+                    print(f"Medien-ID für {found.code}: {media_id} – {reopened} Fragen mit "
+                          "Bild-Platzhaltern werden erneut geprüft")
+    elif media_id:
+        print("--media-id braucht --exam")
+        return 1
 
     def report(p: FetchProgress) -> None:
         print(f"[{p.done}/{p.total}] ok={p.ok} ohne Bilder={p.none} Fehler={p.error}"
