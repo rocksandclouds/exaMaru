@@ -37,7 +37,8 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 * HTML-Entities (`&quot;`) werden in `clean_ws` dekodiert, `Submit Cancel` am Kommentarende
   entfernt.
 * Anzeige: Filter `qtext` (`web/common.py`) setzt Absätze vor typischen Satzanfängen
-  (`You need`, `Which`, `NOTE:` …), Zeilen vor `•` und zeigt Bild-Platzhalter
+  (`You need`, `Which`, `NOTE:` …), Aufzählungen (`•`, `✑`, Dingbats U+2700–27BF → `•`, eine pro
+  Zeile, Absatz nach dem letzten Punkt vor `The …`/`You …`) und zeigt Bild-Platzhalter
   `[sampleXML/….png]` als „[Abbildung]“. Nur Darstellung, ändert keinen Hash.
 * Diskussion: jeder Kommentar wird beim **ersten** `upvoted N times` abgeschnitten
   (dahinter folgen eingebettete Antworten, die der Scraper zusätzlich als eigene

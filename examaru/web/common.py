@@ -47,7 +47,12 @@ _PARA_RE = re.compile(
     r"The solution must|Solution:|Does this|Does the solution)\b)"
 )
 _LEAD_RE = re.compile(r"^(HOTSPOT|DRAG DROP|SIMULATION|CASE STUDY)\s*-?\s+")
-_BULLET_RE = re.compile(r"\s+(?=[•▪◦➾➢►■] )")
+# Bullets as scraped: •, ▪, ◦, ■, ► and dingbats such as ✑ or ➾ (U+2700–27BF).
+_BULLET_CHARS = "•▪◦‣⁃■□►▶\u2700-\u27bf"
+_BULLET_RE = re.compile(rf"(?:^|\s+)[{_BULLET_CHARS}]\s+")
+# End of the last bullet item: "… and Group5 The groups are configured …"
+_ITEM_END_RE = re.compile(
+    r"(?<=[\w)])\s+(?=(?:The|You|Your|Which|What|How|For each|Each|All|In|On|To) [a-z])")
 _IMG_PLACEHOLDER_RE = re.compile(r"\s*\[[^\[\]\s]+\.(?:png|jpe?g|gif|bmp|webp)\]\s*", re.I)
 
 
@@ -62,7 +67,12 @@ def format_question_text(value: str | None, images=None) -> Markup:
     placeholder shows the image with position n; other images follow the text."""
     text = _LEAD_RE.sub(r"\1\n", value or "")
     text = _PARA_RE.sub("\n\n", text)
-    text = _BULLET_RE.sub("\n", text)
+    text = _BULLET_RE.sub("\n• ", text)
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line.startswith("• "):
+            lines[i] = _ITEM_END_RE.sub("\n\n", line, count=1)
+    text = "\n".join(lines).lstrip("\n")
     parts = _IMG_PLACEHOLDER_RE.split(text)
     images = list(images or [])
     by_position = {getattr(img, "position", i): img for i, img in enumerate(images)}

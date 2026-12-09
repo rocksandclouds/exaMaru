@@ -319,4 +319,8 @@ def test_format_question_text_lead_and_note():
 def test_format_question_text_arrow_bullets():
     from examaru.web.common import format_question_text
     out = format_question_text("objects: ➾ A device ➾ Users named User1")
-    assert out == "objects:\n➾ A device\n➾ Users named User1"
+    assert out == "objects:\n• A device\n• Users named User1"
+    out = format_question_text("objects: ✑ A device named Device1 ✑ Groups named Group1 and "
+                               "Group5 The groups are configured as shown.")
+    assert out == ("objects:\n• A device named Device1\n• Groups named Group1 and Group5"
+                   "\n\nThe groups are configured as shown.")
