@@ -28,7 +28,7 @@
         {% if q.effective_kind == 'flashcard' %}Lernkarte{% else %}Antwort <strong>{{ q.effective_answer }}</strong>{% endif %}
         {% if q.community_consensus is not none %} · Konsens {{ q.community_consensus|pct }}{% endif %}
       </div>
-      <div class="clamp">{{ q.text }}</div>
+      <div class="clamp">{{ q.display_text }}</div>
       <div class="tags small">
         {% if q.override %}<span class="tag tag-override">korrigiert</span>{% endif %}
         {% if q.needs_review %}<span class="tag tag-warn">zu prüfen</span>{% endif %}

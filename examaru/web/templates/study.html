@@ -22,8 +22,7 @@
   </div>
 
   <article class="card question">
-    <p class="q-text">{{ q.text }}</p>
-    {{ images(question_images) }}
+    <div class="q-text">{{ q.display_text|qtext(question_images) }}</div>
   </article>
 
   {% if kind != 'flashcard' %}
@@ -31,7 +30,7 @@
     <form method="post" action="/study/{{ rnd.id }}/answer" id="answer-form" data-key="enter" data-require-choice="1">
       <input type="hidden" name="qid" value="{{ q.id }}">
       <div class="options" role="group" aria-label="Antwortoptionen">
-        {% for letter, text in q.options.items() %}
+        {% for letter, text in q.display_options.items() %}
         <label class="option">
           <input type="{{ 'checkbox' if kind == 'multi' else 'radio' }}" name="opt" value="{{ letter }}" data-letter="{{ letter }}">
           <span class="letter">{{ letter }}</span>
@@ -50,7 +49,7 @@
       {% if answer.correct %}✔ Richtig!{% else %}✘ Leider falsch.{% if upcoming_repeat %} Die Frage kommt in Kürze noch einmal.{% endif %}{% endif %}
     </div>
     <div class="options readonly">
-      {% for letter, text in q.options.items() %}
+      {% for letter, text in q.display_options.items() %}
       {% set is_sel = letter in selected %}{% set is_ok = letter in correct_letters %}
       <div class="option {{ 'is-correct' if is_ok }} {{ 'is-selected' if is_sel }} {{ 'is-wrong' if is_sel and not is_ok }}">
         <span class="letter">{{ letter }}</span>
@@ -72,7 +71,7 @@
     {# Flashcard: reveal, then self-assessment #}
     {% if q.options %}
     <div class="options readonly">
-      {% for letter, text in q.options.items() %}
+      {% for letter, text in q.display_options.items() %}
       <div class="option {{ 'is-correct' if reveal and letter in correct_letters }}"><span class="letter">{{ letter }}</span><span class="opt-text">{{ text }}</span></div>
       {% endfor %}
     </div>

@@ -179,11 +179,38 @@ def test_admin_users_and_password(client, db):
     login(client, "admin", "newpass123")
 
 
-def test_images_page(client):
+def test_images_page(client, db):
     login(client)
     upload(client)
-    assert "Bilder nachladen" in client.get("/admin/images").text
+    q = db.query(Question).filter_by(number=1).one()
+    q.text += " Shared by [email protected]."
+    db.commit()
+    page = client.get("/admin/images").text
+    assert "Daten nachladen" in page and "E-Mail-Adressen" in page
+    # one question with a hidden address, not tried yet
+    assert re.search(r'<td class="num">1</td><td class="num">0</td><td class="num">0</td></tr>', page)
 
 
 def test_healthz(client):
     assert client.get("/healthz").json()["status"] == "ok"
+
+
+def test_admin_exam_media_id_reopens_placeholder_questions(client, db):
+    from examaru.models import Exam
+    login(client)
+    upload(client)
+    exam = db.query(Exam).one()
+    q = db.query(Question).filter_by(number=1).one()
+    q.text += " [sampleXML/xmlfile-15_4.png]"
+    q.images_status = "none"
+    db.commit()
+    r = client.post(f"/admin/exams/{exam.id}", data={"name": "", "media_id": "abc"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    db.expire_all()
+    assert db.get(Exam, exam.id).media_id is None
+    client.post(f"/admin/exams/{exam.id}", data={"name": "", "media_id": "04262"})
+    db.expire_all()
+    assert db.get(Exam, exam.id).media_id == "04262"
+    assert db.get(Question, q.id).images_status is None
+    assert 'value="04262"' in client.get("/admin/imports").text

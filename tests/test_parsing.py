@@ -256,3 +256,89 @@ def test_load_records():
         load_records(b"{}")
     with pytest.raises(ParseError):
         load_records(b"not json")
+
+
+# --- newer scraper format: options inline in the question text -----------------------
+
+def test_split_inline_options():
+    from examaru.parsing import split_inline_options
+    stem, opts = split_inline_options(
+        "Contoso, Ltd. A. Datum uses Azure AD. Which cmdlet should you run? "
+        "A. Set-MsolCompanySettings B. Set-MsolDomain C. Update-MsolFederatedDomain")
+    assert stem == "Contoso, Ltd. A. Datum uses Azure AD. Which cmdlet should you run?"
+    assert opts == {"A": "Set-MsolCompanySettings", "B": "Set-MsolDomain",
+                    "C": "Update-MsolFederatedDomain"}
+
+
+def test_split_inline_options_cyrillic_letter_and_none():
+    from examaru.parsing import split_inline_options
+    _, opts = split_inline_options("Which method? A. email В. Windows Hello C. voice")
+    assert opts == {"A": "email", "B": "Windows Hello", "C": "voice"}
+    assert split_inline_options("Hot Area: [sampleXML/x-1.png]") == ("Hot Area: [sampleXML/x-1.png]", {})
+
+
+def test_parse_question_with_empty_options_and_entities():
+    from examaru.parsing import parse_question
+    raw = {
+        "url": "https://www.examtopics.com/discussions/microsoft/view/1-exam-sc-300-topic-1-question-2-discussion/",
+        "question_no": "Exam SC-300 topic 1 question 2 discussion",
+        "question": "Which cmdlet should you run? A. Set-A B. Set-B C. Set-C D. Set-D",
+        "options": {},
+        "discussion": [
+            "Selected Answer: A use &quot;Set-A&quot; upvoted 3 times Submit Cancel",
+            "Selected Answer: C no upvoted 1 time Submit Cancel",
+            "Selected Answer: A agreed Submit Cancel",
+        ],
+        "vote_counts": {"A": 14, "C": 1},
+        "most_voted": "A",
+        "community_answer": "A",
+    }
+    q = parse_question(raw)
+    assert q.text == "Which cmdlet should you run?"
+    assert q.options == {"A": "Set-A", "B": "Set-B", "C": "Set-C", "D": "Set-D"}
+    assert q.kind == "single" and q.community_answer == "A"
+    assert q.discussion[0].text == 'use "Set-A"'
+    assert q.discussion[2].text == "agreed" and q.discussion[2].selected == "A"
+
+
+def test_format_question_text():
+    from examaru.web.common import format_question_text
+    out = format_question_text("You have <b>X</b>. You need to fix it. Hot Area: [sampleXML/a-1.png]")
+    assert "&lt;b&gt;" in out
+    assert "\n\nYou need to fix it." in out
+    assert '<span class="img-ph">[Abbildung]</span>' in out
+
+
+def test_format_question_text_lead_and_note():
+    from examaru.web.common import format_question_text
+    out = format_question_text("HOTSPOT You have X. NOTE: Each correct selection is worth one point.")
+    assert out.startswith("HOTSPOT\nYou have X.")
+    assert "NOTE: Each correct" in out
+
+
+def test_format_question_text_arrow_bullets():
+    from examaru.web.common import format_question_text
+    out = format_question_text("objects: ➾ A device ➾ Users named User1")
+    assert out == "objects:\n• A device\n• Users named User1"
+    out = format_question_text("objects: ✑ A device named Device1 ✑ Groups named Group1 and "
+                               "Group5 The groups are configured as shown.")
+    assert out == ("objects:\n• A device named Device1\n• Groups named Group1 and Group5"
+                   "\n\nThe groups are configured as shown.")
+
+
+def _cf(email: str, key: int = 0x5A) -> str:
+    return f"{key:02x}" + "".join(f"{ord(c) ^ key:02x}" for c in email)
+
+
+def test_decode_cfemail_and_apply():
+    from examaru.parsing import apply_emails, decode_cfemail
+    assert decode_cfemail(_cf("bsmith@fabrikam.com")) == "bsmith@fabrikam.com"
+    assert decode_cfemail("zz") is None and decode_cfemail("") is None
+    text, opts = apply_emails("A user named [email protected] shares with [email protected].",
+                              {"B": "[email protected] only", "A": "none"},
+                              ["bsmith@fabrikam.com", "user1@contoso.com", "user2@outlook.com"])
+    assert text == "A user named bsmith@fabrikam.com shares with user1@contoso.com."
+    assert opts == {"A": "none", "B": "user2@outlook.com only"}
+    # count mismatch -> unchanged
+    assert apply_emails("x [email protected]", {}, ["a@b.c", "d@e.f"]) == ("x [email protected]", {})
+    assert apply_emails("x [email protected]", {}, None) == ("x [email protected]", {})

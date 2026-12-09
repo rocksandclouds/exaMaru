@@ -121,9 +121,10 @@ prepare_code() {
       fi
       die "Download fehlgeschlagen (Ref '${EXAMARU_REF}' und Token prüfen)."
     fi
+    # Read the whole listing (no early-closing reader: with pipefail a SIGPIPE in
+    # tar would trip the ERR trap).
     local top
-    top="$(tar -tzf "$tarball" | head -n1)"
-    top="${top%%/*}"
+    top="$(tar -tzf "$tarball" | sed -n '1{s|/.*||;p}')"
     tar -xzf "$tarball" -C "$work" --strip-components=1
     rm -f "$tarball"
     CODE_VERSION="${EXAMARU_REF}@${top##*-}"
@@ -139,14 +140,20 @@ REPLACE_CODE_SNIPPET='
 set -e
 mkdir -p "$1"
 find "$1" -mindepth 1 -maxdepth 1 ! -name .env ! -name .venv ! -name data -exec rm -rf {} +
-tar -xzf "$2" -C "$1"
-rm -f "$2"'
+tar -xzf "$2" -C "$1" --no-same-owner
+rm -f "$2"
+# The service user must be able to read the code, whatever modes the archive had.
+chown root:root "$1"
+chmod 755 "$1"
+find "$1" -mindepth 1 -maxdepth 1 ! -name .env ! -name .venv ! -name data \
+  -exec chown -R root:root {} + -exec chmod -R u+rwX,go+rX,go-w {} +'
 
 # Prepare the code and pack it; prints the archive path.
 build_archive() {
   local work
   work="$(mktemp -d /tmp/examaru-src.XXXXXX)"
   prepare_code "$work" >&2
+  chmod 755 "$work"  # mktemp -d creates 0700; tar stores that mode for "./"
   tar -czf "${work}.tar.gz" -C "$work" .
   rm -rf "$work"
   echo "${work}.tar.gz"
@@ -329,7 +336,7 @@ show_result() {
   else
     echo "   Admin-Benutzer:     $EXAMARU_ADMIN_USER (Passwort wie eingegeben)"
   fi
-  echo "   Fragen importieren: pct exec $CTID -- examaru import '/pfad/SC-300 questions.json'"
+  echo "   Fragen importieren: pct exec $CTID -- /usr/local/bin/examaru import '/pfad/SC-300 questions.json'"
   echo "   Update:             denselben Befehl in der Container-Konsole erneut ausführen"
 }
 
@@ -339,7 +346,7 @@ update_from_host() {
   local ctid="${1:-}"
   [[ "$ctid" =~ ^[0-9]+$ ]] || die "Aufruf: … update <CTID>"
   pct status "$ctid" >/dev/null 2>&1 || die "Container $ctid existiert nicht."
-  pct status "$ctid" | grep -q running || pct start "$ctid"
+  [[ "$(pct status "$ctid")" == *running* ]] || pct start "$ctid"
   pct exec "$ctid" -- test -f "$APP_DIR/deploy/update.sh" || die "Keine ${APP}-Installation in Container $ctid."
   msg_info "Sichere Datenbank …"
   pct exec "$ctid" -- bash "$APP_DIR/deploy/backup.sh" >/dev/null

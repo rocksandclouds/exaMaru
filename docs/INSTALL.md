@@ -136,9 +136,9 @@ Ein Beispiel für einen automatischen Import aus dem Scraper-Container: Das Scra
 Verzeichnis per Bind-Mount oder NFS nach `/srv/scraper` einhängen und einen Timer anlegen,
 der `examaru import /srv/scraper/*questions.json` ausführt.
 
-## 4. Bilder nachladen
+## 4. Daten nachladen (Bilder, E-Mail-Adressen)
 
-Der Scraper speichert nur Text. Unter Admin → Bilder (oder per
+Der Scraper speichert nur Text. Unter **Verwaltung → Daten nachladen** (oder per
 `examaru images fetch [--exam SC-300] [--retry-errors] [--force] [--limit N]`) lädt
 exaMaru die Original-Seiten und speichert die Abbildungen unter `/opt/examaru/data/media`.
 
@@ -147,6 +147,56 @@ exaMaru die Original-Seiten und speichert die Abbildungen unter `/opt/examaru/da
 * ExamTopics blockiert unter Umständen automatisierte Zugriffe. Betroffene Fragen
   bekommen den Status „Fehler“ und lassen sich später mit „fehlgeschlagene erneut
   versuchen“ nachholen.
+* Die Bilder erscheinen an der Stelle der Platzhalter im Fragetext. Lösungsbilder, z. B. bei
+  Hotspot-Fragen, erscheinen erst nach „Antwort zeigen“.
+
+### Platzhalter `[sampleXML/xmlfile-15_4.png]`
+
+Bei älteren Fragen bindet ExamTopics die Abbildung nicht mehr ein, sondern zeigt nur diesen
+Text. Die Datei liegt aber noch unter
+`https://www.examtopics.com/assets/media/exam-media/<Medien-ID>/0001500004.png`
+(`15` und `4` auf je fünf Stellen). Die Medien-ID ist pro Prüfung fest, z. B. `04262` für
+SC-300. So findest du sie: eine solche Frage auf ExamTopics im Browser öffnen, ein dort
+angezeigtes Bild in neuem Tab öffnen und die Nummer aus der Adresse ablesen. exaMaru
+erkennt sie auch selbst, sobald eine abgerufene Seite ein solches Bild enthält.
+
+Medien-ID unter **Verwaltung → Import → Prüfungen** eintragen. Die Fragen mit Platzhaltern
+sind danach wieder „offen“, und unter **Verwaltung → Daten nachladen** reicht „nur noch nicht
+geprüfte“. Per CLI geht es mit
+`examaru images fetch --exam SC-300 --media-id 04262`.
+
+### Versteckte E-Mail-Adressen
+
+ExamTopics versteckt E-Mail-Adressen vor Spam-Robotern, der Scraper speichert deshalb nur
+„[email protected]“. Beim Bilder-Nachladen entschlüsselt exaMaru die Adressen aus der Seite
+und zeigt sie im Fragetext an. Fragen mit solchen Platzhaltern werden dafür auch von
+„nur noch nicht geprüfte“ erfasst, wenn ihre Bilder schon geladen sind. Adressen in der
+Diskussion bleiben versteckt.
+
+### Bilder aus dem Scraper-Cache
+
+Der Scraper legt jede abgerufene Seite in `.examtopics_cache` ab. exaMaru kann die Seiten
+von dort lesen und muss dann nur noch die Bilddateien herunterladen. Das umgeht den
+Anti-Bot-Schutz der Diskussionsseiten. Auf dem PVE-Host (`SRC` = Scraper-Container,
+`DST` = exaMaru-Container):
+
+```bash
+SRC=<SCRAPER-ID>; DST=<EXAMARU-ID>
+pct exec $SRC -- tar -czf /tmp/examtopics-cache.tgz -C /opt/examtopics-scraper .examtopics_cache
+pct pull $SRC /tmp/examtopics-cache.tgz /tmp/examtopics-cache.tgz
+pct push $DST /tmp/examtopics-cache.tgz /tmp/examtopics-cache.tgz
+pct exec $DST -- tar -xzf /tmp/examtopics-cache.tgz -C /tmp
+pct exec $DST -- /usr/local/bin/examaru images fetch --exam SC-300 --cache /tmp/.examtopics_cache --limit 5
+```
+
+`pct exec` kennt `/usr/local/bin` nicht im Suchpfad, deshalb der volle Pfad.
+Wenn die Testfragen `ok` melden, den letzten Befehl ohne `--limit 5` wiederholen. Fragen, die
+vorher mit Fehler abgebrochen sind, zusätzlich mit `--retry-errors`. Fehlt eine Seite im
+Cache, bekommt die Frage den Status „Fehler: Seite nicht im Scraper-Cache“.
+
+Damit auch der Knopf unter Verwaltung → Daten nachladen den Cache nutzt, `EXAMARU_SCRAPER_CACHE_DIR`
+in der `.env` auf das Verzeichnis setzen. Es muss dauerhaft liegen (nicht unter `/tmp`) und
+für den Benutzer `examaru` lesbar sein.
 
 ## 5. Reverse Proxy (optional)
 
@@ -233,6 +283,21 @@ examaru user list
 
 Benutzer lassen sich auch im Web unter Admin → Benutzer verwalten.
 
+### Service: Daten löschen
+
+Unter **Verwaltung → Service**:
+
+* **Prüfung löschen**: mit allen Fragen, Antwort-Korrekturen, Bildern, Importberichten und
+  den Lernständen aller Benutzer. Ein erneuter Import legt sie wieder an.
+* **Bild-Daten löschen**: für eine oder alle Prüfungen. Die Fragen sind danach unter
+  „Daten nachladen“ wieder offen.
+* **Lernfortschritt eines Benutzers löschen**: für eine oder alle Prüfungen, inklusive
+  ausgeblendeter Fragen, Lernrunden und Statistik.
+
+Vor jedem Löschen zeigt eine Bestätigungsseite, was genau gelöscht wird. Zur Bestätigung
+musst du den Prüfungscode bzw. Benutzernamen eintippen. Rückgängig machen geht nur über
+ein Backup (Abschnitt 7).
+
 ## 9. Konfiguration (`/opt/examaru/.env`)
 
 | Variable | Standard | Bedeutung |
@@ -253,6 +318,7 @@ Benutzer lassen sich auch im Web unter Admin → Benutzer verwalten.
 | `EXAMARU_DISPUTED_THRESHOLD` | `0.6` | unter diesem Konsens gilt eine Frage als umstritten |
 | `EXAMARU_MAX_UPLOAD_MB` | `50` | max. Größe beim Upload |
 | `EXAMARU_IMAGE_FETCH_DELAY_SECONDS` | `3` | Pause zwischen Seitenabrufen |
+| `EXAMARU_SCRAPER_CACHE_DIR` | – | HTML-Cache des Scrapers für das Bild-Nachladen |
 | `EXAMARU_BACKUP_DIR` | `/var/backups/examaru` | Ziel der Backups |
 | `EXAMARU_BACKUP_KEEP_DAYS` | `5` | Aufbewahrung in Tagen |
 
@@ -264,3 +330,9 @@ Nach Änderungen: `systemctl restart examaru`.
 * Status: `systemctl status examaru`. Health-Check: `curl http://localhost:8000/healthz`
 * 403 „Ungültige Herkunft der Anfrage“: Der Reverse Proxy reicht den `Host`-Header nicht
   durch.
+* Installation im Container abgebrochen (z. B. bei der Datenbank): Container entfernen
+  und den Einzeiler erneut ausführen:
+
+  ```bash
+  pct stop <CTID>; pct destroy <CTID>
+  ```

@@ -112,3 +112,165 @@ def test_media_route_requires_login_and_serves_file(imported, settings, monkeypa
     r = tc.get(f"/media/{name}")
     assert r.status_code == 200 and r.content == PNG
     assert tc.get("/media/../../etc/passwd").status_code == 404
+
+
+def test_old_style_exam_media_urls_are_kept():
+    html = ('<div class="question-body"><img src="/assets/media/exam-media/04273/0000200001.png">'
+            '<img src="/assets/images/logo.png"></div>')
+    assert extract_image_urls(html, "https://www.examtopics.com/discussions/x/") == [
+        ("question", "https://www.examtopics.com/assets/media/exam-media/04273/0000200001.png")]
+
+
+def test_fetch_from_scraper_cache_does_not_request_page(imported, settings, tmp_path):
+    import hashlib
+
+    from examaru.images import ScraperCache
+
+    db = imported
+    q = db.query(Question).filter_by(number=5).one()
+    cache_dir = tmp_path / ".examtopics_cache"
+    cache_dir.mkdir()
+    # the scraper may have stored the URL without trailing slash
+    key = hashlib.sha1(q.url.rstrip("/").encode()).hexdigest()
+    (cache_dir / f"{key}.html").write_text(PAGE, encoding="utf-8")
+    requested = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if request.url.host == "img.examtopics.com":
+            return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+        return httpx.Response(403, text="blocked")
+
+    client = make_client(settings, httpx.MockTransport(handler))
+    cache = ScraperCache(cache_dir)
+    assert fetch_for_question(db, q, client, settings, cache) == "ok"
+    assert all("img.examtopics.com" in u for u in requested)
+    other = db.query(Question).filter(Question.id != q.id).first()
+    assert fetch_for_question(db, other, client, settings, cache) == "error"
+    assert "Scraper-Cache" in other.images_error
+
+
+def test_question_text_with_inline_images():
+    from types import SimpleNamespace
+
+    from examaru.web.common import format_question_text
+
+    imgs = [SimpleNamespace(file_name=f"{n}.png") for n in "abc"]
+    out = format_question_text("Exhibit: [sampleXML/x-1.png] Table: [sampleXML/x-2.png] Which?", imgs)
+    assert out.index("/media/a.png") < out.index("Table:") < out.index("/media/b.png")
+    assert "[Abbildung]" not in out
+    assert 'class="q-images"' in out and "/media/c.png" in out  # leftover image follows
+    out = format_question_text("A [sampleXML/x-1.png] B [sampleXML/x-2.png]", imgs[:1])
+    assert "/media/a.png" in out and out.count("[Abbildung]") == 1
+
+
+def test_placeholder_urls():
+    from examaru.images import placeholder_urls
+    text = "Exhibit: [sampleXML/xmlfile-15_4.png] and [sampleXML/xmlfile-16_1.jpg] done"
+    assert placeholder_urls(text, "04262") == [
+        "https://www.examtopics.com/assets/media/exam-media/04262/0001500004.png",
+        "https://www.examtopics.com/assets/media/exam-media/04262/0001600001.jpg",
+    ]
+
+
+def _media_handler(missing=(), page="<html><div class='question-body'>[sampleXML/xmlfile-15_4.png]</div></html>"):
+    requested = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested.append(url)
+        if "/exam-media/" in url or request.url.host == "img.examtopics.com":
+            if any(m in url for m in missing):
+                return httpx.Response(404)
+            return httpx.Response(200, content=PNG + url.encode(), headers={"content-type": "image/png"})
+        return httpx.Response(200, text=page)
+    return handler, requested
+
+
+def test_placeholders_become_positioned_images(imported, settings):
+    db = imported
+    q = db.query(Question).filter_by(number=5).one()
+    q.text = "Exhibit [sampleXML/xmlfile-15_4.png] Table [sampleXML/xmlfile-16_1.png] Which?"
+    q.exam.media_id = "04262"
+    handler, requested = _media_handler(missing=("0001600001",))
+    client = make_client(settings, httpx.MockTransport(handler))
+    # second placeholder image is missing -> kept as error (retryable), first one stored at position 0
+    assert fetch_for_question(db, q, client, settings) == "error"
+    db.commit()
+    assert [(i.role, i.position) for i in q.images] == [("question", 0)]
+    assert q.images[0].source_url.endswith("/04262/0001500004.png")
+    handler, _ = _media_handler()
+    client = make_client(settings, httpx.MockTransport(handler))
+    assert fetch_for_question(db, q, client, settings) == "ok"
+    db.commit()
+    assert sorted(i.position for i in q.images) == [0, 1]
+
+
+def test_media_id_detected_from_page_and_missing_media_id(imported, settings):
+    db = imported
+    q = db.query(Question).filter_by(number=5).one()
+    q.text = "Exhibit [sampleXML/xmlfile-15_4.png] Which?"
+    assert q.exam.media_id is None
+    handler, _ = _media_handler(page="<div class='question-body'>no images</div>")
+    client = make_client(settings, httpx.MockTransport(handler))
+    assert fetch_for_question(db, q, client, settings) == "error"
+    assert "Medien-ID" in q.images_error
+    page = ("<div class='question-body'><img src='/assets/media/exam-media/04262/0000100001.png'>"
+            "</div>")
+    handler, _ = _media_handler(page=page)
+    client = make_client(settings, httpx.MockTransport(handler))
+    assert fetch_for_question(db, q, client, settings) == "ok"
+    assert q.exam.media_id == "04262"
+    # placeholder image at position 0, the page image follows
+    assert sorted((i.position, i.source_url[-14:]) for i in q.images) == [
+        (0, "0001500004.png"), (1, "0000100001.png")]
+
+
+def test_reopen_placeholder_questions(imported):
+    from examaru.images import reopen_placeholder_questions
+    db = imported
+    qs = db.query(Question).all()
+    for q in qs:
+        q.images_status = "none"
+    qs[0].text += " [sampleXML/xmlfile-2_1.png]"
+    db.flush()
+    assert reopen_placeholder_questions(db, qs[0].exam_id) == 1
+    assert qs[0].images_status is None and qs[1].images_status == "none"
+
+
+def _cf(email: str, key: int = 0x33) -> str:
+    return f"{key:02x}" + "".join(f"{ord(c) ^ key:02x}" for c in email)
+
+
+def test_extract_emails_cloudflare():
+    from examaru.images import extract_emails
+    html = (
+        "<div class='question-body'><p>A user named "
+        f"<a href='/cdn-cgi/l/email-protection' class='__cf_email__' data-cfemail='{_cf('bsmith@fabrikam.com')}'>"
+        "[email&#160;protected]</a> and "
+        f"<a href='/cdn-cgi/l/email-protection#{_cf('admin@contoso.com')}'>mail</a>"
+        f"<span class='correct-answer'><span data-cfemail='{_cf('answer@x.com')}'></span></span>"
+        "</p></div>"
+        f"<div class='discussion'><span data-cfemail='{_cf('other@x.com')}'></span></div>")
+    assert extract_emails(html) == ["bsmith@fabrikam.com", "admin@contoso.com"]
+
+
+def test_fetch_restores_emails_and_selects_pending(imported, settings):
+    db = imported
+    q = db.query(Question).filter_by(number=5).one()
+    q.text = "A user named [email protected] shares a library."
+    q.images_status = "none"
+    db.commit()
+    assert q.id in select_pending(db, None, False, False, None)
+    page = (f"<div class='question-body'>A user named <a class='__cf_email__' "
+            f"data-cfemail='{_cf('bsmith@fabrikam.com')}'>[email protected]</a></div>")
+    handler, _ = _media_handler(page=page)
+    client = make_client(settings, httpx.MockTransport(handler))
+    fetch_for_question(db, q, client, settings)
+    db.commit()
+    assert q.emails == ["bsmith@fabrikam.com"]
+    assert q.display_text == "A user named bsmith@fabrikam.com shares a library."
+    assert q.text.startswith("A user named [email protected]")  # stored text untouched
+    q.images_status = "none"
+    db.commit()
+    assert q.id not in select_pending(db, None, False, False, None)

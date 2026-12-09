@@ -1,6 +1,7 @@
 <nav class="tabs">
   <a href="/admin/questions" {% if request.url.path.startswith('/admin/questions') %}aria-current="page"{% endif %}>Fragen</a>
   <a href="/admin/imports" {% if request.url.path.startswith('/admin/imports') %}aria-current="page"{% endif %}>Import</a>
-  <a href="/admin/images" {% if request.url.path.startswith('/admin/images') %}aria-current="page"{% endif %}>Bilder</a>
+  <a href="/admin/images" {% if request.url.path.startswith('/admin/images') %}aria-current="page"{% endif %}>Daten nachladen</a>
   <a href="/admin/users" {% if request.url.path.startswith('/admin/users') %}aria-current="page"{% endif %}>Benutzer</a>
+  <a href="/admin/service" {% if request.url.path.startswith('/admin/service') %}aria-current="page"{% endif %}>Service</a>
 </nav>

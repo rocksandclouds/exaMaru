@@ -50,7 +50,7 @@
     <thead><tr><th>Frage</th><th class="num">falsch</th><th class="num">gesehen</th><th class="num">Fach</th></tr></thead>
     <tbody>
     {% for q, s in stats.hardest %}
-    <tr><td><span class="small muted">{{ q.sort_label }}</span> <span class="clamp">{{ q.text }}</span></td><td class="num">{{ s.times_wrong }}</td><td class="num">{{ s.times_seen }}</td><td class="num">{{ s.box }}</td></tr>
+    <tr><td><span class="small muted">{{ q.sort_label }}</span> <span class="clamp">{{ q.display_text }}</span></td><td class="num">{{ s.times_wrong }}</td><td class="num">{{ s.times_seen }}</td><td class="num">{{ s.box }}</td></tr>
     {% endfor %}
     </tbody>
   </table>

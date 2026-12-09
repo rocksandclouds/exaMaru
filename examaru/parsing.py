@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import html
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ BASIS_COMMUNITY_ANSWER = "community_answer"
 
 _WS_RE = re.compile(r"\s+")
 _SHOW_ANSWER_RE = re.compile(r"\s*Show Suggested Answer\s*$", re.I)
+_SUBMIT_CANCEL_RE = re.compile(r"\s*\bSubmit Cancel\s*$")
 _UPVOTED_RE = re.compile(r"\s*\bupvoted\s+(\d+)\s+times?\b", re.I)
 _SELECTED_RE = re.compile(r"^\s*Selected Answer:\s*([A-Za-z]+)\b\s*", re.I)
 _LETTERS_RE = re.compile(r"^[A-Za-z]{1,10}$")
@@ -91,9 +93,10 @@ class ParsedQuestion:
 
 
 def clean_ws(value: Any) -> str:
+    """Collapse whitespace; also decodes HTML entities (newer scraper versions keep '&quot;')."""
     if value is None:
         return ""
-    return _WS_RE.sub(" ", str(value).replace("\xa0", " ")).strip()
+    return _WS_RE.sub(" ", html.unescape(str(value)).replace("\xa0", " ")).strip()
 
 
 def normalize_letters(value: str | None, valid: set[str] | None = None) -> str:
@@ -130,6 +133,77 @@ def strip_question_text(text: str, options: dict[str, str]) -> str:
     return text
 
 
+# Option letters as typed on ExamTopics, including Cyrillic look-alikes ('В. Windows Hello').
+_LETTER_CLASS = {"A": "[AА]", "B": "[BВ]", "C": "[CС]", "E": "[EЕ]", "H": "[HН]"}
+
+
+def split_inline_options(text: str) -> tuple[str, dict[str, str]]:
+    """Split 'Question? A. foo B. bar' into ('Question?', {'A': 'foo', 'B': 'bar'}).
+
+    Newer scraper versions leave 'options' empty and append the options to the
+    question text. Uses the last 'A.' that starts a run of consecutive letters
+    (A., B., C., …) up to the end of the text; at least two options are required.
+    """
+    text = clean_ws(text)
+    starts = [m.start() for m in re.finditer(rf"(?:^|(?<=\s)){_LETTER_CLASS['A']}\.\s", text)]
+    for start in reversed(starts):
+        markers = [(start, "A")]
+        pos = start
+        for letter in "BCDEFGH":
+            m = re.compile(rf"\s{_LETTER_CLASS.get(letter, letter)}\.\s").search(text, pos + 2)
+            if not m:
+                break
+            markers.append((m.start() + 1, letter))
+            pos = m.start() + 1
+        if len(markers) < 2:
+            continue
+        options: dict[str, str] = {}
+        for i, (mpos, letter) in enumerate(markers):
+            end = markers[i + 1][0] if i + 1 < len(markers) else len(text)
+            options[letter] = text[mpos + 2:end].strip()
+        if all(options.values()) and start > 0:
+            return text[:start].strip(), options
+    return text, {}
+
+
+# Cloudflare hides e-mail addresses on ExamTopics; the scraper only sees this text.
+EMAIL_PLACEHOLDER_RE = re.compile(r"\[email\s*protected\]", re.I)
+
+
+def decode_cfemail(encoded: str) -> str | None:
+    """Decode Cloudflare's data-cfemail hex string (first byte is the XOR key)."""
+    try:
+        data = bytes.fromhex(encoded.strip())
+    except ValueError:
+        return None
+    if len(data) < 2:
+        return None
+    try:
+        return bytes(b ^ data[0] for b in data[1:]).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def count_email_placeholders(text: str, options: dict[str, str]) -> int:
+    return len(EMAIL_PLACEHOLDER_RE.findall(text or "")) + sum(
+        len(EMAIL_PLACEHOLDER_RE.findall(v or "")) for _, v in sorted((options or {}).items()))
+
+
+def apply_emails(text: str, options: dict[str, str], emails: list[str] | None
+                 ) -> tuple[str, dict[str, str]]:
+    """Put decoded addresses back in place of '[email protected]' (text first, then the
+    options in letter order). Only if the numbers match; otherwise nothing changes."""
+    if not emails or count_email_placeholders(text, options) != len(emails):
+        return text, options
+    it = iter(emails)
+
+    def fill(value: str) -> str:
+        return EMAIL_PLACEHOLDER_RE.sub(lambda _m: next(it), value or "")
+
+    text = fill(text)
+    return text, {k: fill(v) for k, v in sorted((options or {}).items())}
+
+
 def parse_choose_count(text: str) -> int | None:
     m = _CHOOSE_RE.search(text or "")
     if not m:
@@ -147,7 +221,7 @@ def parse_comment(raw: str, valid: set[str]) -> Comment:
     'upvoted N times' – those replies are also present as separate entries,
     so everything after the first marker is dropped.
     """
-    text = clean_ws(raw)
+    text = _SUBMIT_CANCEL_RE.sub("", clean_ws(raw))
     upvotes = 0
     m = _UPVOTED_RE.search(text)
     if m:
@@ -322,6 +396,8 @@ def parse_question(raw: Any) -> ParsedQuestion:
     if not isinstance(question_raw, str) or not question_raw.strip():
         raise ParseError("Feld 'question' fehlt oder ist leer")
     text = strip_question_text(question_raw, options)
+    if not options:
+        text, options = split_inline_options(text)
     if not text:
         raise ParseError("Fragetext ist leer")
 

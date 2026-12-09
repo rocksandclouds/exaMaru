@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from examaru.auth import UserError, create_user, set_password
@@ -220,14 +220,26 @@ def question_reviewed(qid: int, request: Request, back: str = Form(""),
 
 
 @router.post("/exams/{exam_id}")
-def exam_update(exam_id: int, request: Request, name: str = Form(""),
+def exam_update(exam_id: int, request: Request, name: str = Form(""), media_id: str = Form(""),
                 user: User = Depends(admin_user), db: Session = Depends(get_db)):
     exam = db.get(Exam, exam_id)
     if exam is None:
         raise HTTPException(404)
+    media_id = media_id.strip()
+    if media_id and not media_id.isdigit():
+        flash(request, "Medien-ID besteht nur aus Ziffern (z. B. 04262).", "error")
+        return redirect("/admin/imports")
     exam.name = name.strip() or None
+    msg = "Prüfung gespeichert."
+    if (media_id or None) != exam.media_id:
+        from examaru.images import reopen_placeholder_questions
+
+        exam.media_id = media_id or None
+        if exam.media_id:
+            count = reopen_placeholder_questions(db, exam.id)
+            msg += f" {count} Fragen mit Bild-Platzhaltern sind wieder offen (Verwaltung → Daten nachladen)."
     db.commit()
-    flash(request, "Prüfung gespeichert.", "success")
+    flash(request, msg, "success")
     return redirect("/admin/imports")
 
 
@@ -296,8 +308,22 @@ def images_status(request: Request, user: User = Depends(admin_user), db: Sessio
     ).all()
     per_exam: dict[int, dict] = {}
     for exam, status, count in rows:
-        entry = per_exam.setdefault(exam.id, {"exam": exam, "pending": 0, "ok": 0, "none": 0, "error": 0})
+        entry = per_exam.setdefault(exam.id, {"exam": exam, "pending": 0, "ok": 0, "none": 0, "error": 0,
+                                              "mail_pending": 0, "mail_ok": 0, "mail_missing": 0})
         entry[status or "pending"] += count
+    # Questions with hidden e-mail addresses: not tried yet / restored / not found
+    email_rows = db.execute(
+        select(Question.exam_id, Question.emails)
+        .where(Question.is_archived.is_(False),
+               or_(Question.text.ilike("%email%protected%"),
+                   cast(Question.options, String).ilike("%email%protected%")))
+    ).all()
+    for exam_id, emails in email_rows:
+        entry = per_exam.get(exam_id)
+        if entry is None:
+            continue
+        key = "mail_pending" if emails is None else ("mail_ok" if emails else "mail_missing")
+        entry[key] = entry.get(key, 0) + 1
     errors = db.scalars(
         select(Question).where(Question.images_status == "error", Question.is_archived.is_(False))
         .options(selectinload(Question.exam)).order_by(Question.images_checked_at.desc()).limit(20)
@@ -315,7 +341,7 @@ def images_start(request: Request, exam_id: int | None = Form(None), mode: str =
     exam = db.get(Exam, exam_id) if exam_id else None
     started = job.start(get_sessionmaker(), exam, retry_errors=mode in ("retry", "all"),
                         force=mode == "all")
-    flash(request, "Bilder werden im Hintergrund nachgeladen." if started
+    flash(request, "Daten werden im Hintergrund nachgeladen." if started
           else "Es läuft bereits ein Nachladevorgang.", "info" if started else "error")
     return redirect("/admin/images")
 
@@ -327,3 +353,106 @@ def images_stop(request: Request, user: User = Depends(admin_user)):
     job.stop()
     flash(request, "Nachladen wird nach der aktuellen Frage gestoppt.", "info")
     return redirect("/admin/images")
+
+
+# ---------------------------------------------------------------------- service
+
+SERVICE_ACTIONS = {
+    "exam": "Prüfung löschen",
+    "images": "Bild-Daten löschen",
+    "progress": "Lernfortschritt löschen",
+}
+COUNT_LABELS = {
+    "questions": "Fragen",
+    "overrides": "Antwort-Korrekturen",
+    "images": "gespeicherte Bilder",
+    "checked": "Fragen mit Nachlade-Status (werden wieder „offen“)",
+    "card_states": "Karteikarten-Stände (Fach, Zähler, ausgeblendet)",
+    "hidden": "davon ausgeblendet („Weiß ich“)",
+    "rounds": "Lernrunden",
+    "answers": "gespeicherte Antworten (Statistik)",
+    "imports": "Importberichte",
+    "files": "Bilddateien entfernt",
+}
+
+
+def _service_target(db: Session, action: str, exam_id: int | None, user_id: int | None):
+    """Validate the request; returns (exam, target_user, confirm_word, description)."""
+    if action not in SERVICE_ACTIONS:
+        raise HTTPException(404)
+    exam = db.get(Exam, exam_id) if exam_id else None
+    if exam_id and exam is None:
+        raise HTTPException(404)
+    target = db.get(User, user_id) if user_id else None
+    if action == "exam":
+        if exam is None:
+            raise HTTPException(400, "Prüfung fehlt")
+        return exam, None, exam.code, f"Prüfung {exam.label} mit allen Fragen und allen Lernständen"
+    if action == "images":
+        scope = f"Prüfung {exam.label}" if exam else "alle Prüfungen"
+        return exam, None, exam.code if exam else "ALLE", f"Bilder von {scope}"
+    if target is None:
+        raise HTTPException(400, "Benutzer fehlt")
+    scope = f"Prüfung {exam.label}" if exam else "alle Prüfungen"
+    return exam, target, target.username, f"Lernfortschritt von {target.username} für {scope}"
+
+
+def _service_counts(db: Session, action: str, exam: Exam | None, target: User | None) -> dict[str, int]:
+    from examaru import service
+
+    if action == "exam":
+        return service.exam_counts(db, exam.id)
+    if action == "images":
+        return service.image_counts(db, exam.id if exam else None)
+    return service.progress_counts(db, target.id, exam.id if exam else None)
+
+
+def _opt_int(value: str | None) -> int | None:
+    return int(value) if value and value.strip().isdigit() else None
+
+
+@router.get("/service")
+def service_page(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    exams = db.scalars(select(Exam).order_by(Exam.code)).all()
+    users = db.scalars(select(User).order_by(User.username)).all()
+    return render(request, "admin/service.html", {"exams": exams, "users": users})
+
+
+@router.get("/service/confirm")
+def service_confirm(request: Request, action: str, exam_id: str = "", user_id: str = "",
+                    user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    exam, target, word, description = _service_target(db, action, _opt_int(exam_id), _opt_int(user_id))
+    counts = _service_counts(db, action, exam, target)
+    return render(request, "admin/service_confirm.html", {
+        "action": action, "title": SERVICE_ACTIONS[action], "description": description,
+        "word": word, "counts": counts, "labels": COUNT_LABELS, "exam": exam, "target": target,
+    })
+
+
+@router.post("/service/run")
+def service_run(request: Request, action: str = Form(...), exam_id: str = Form(""),
+                user_id: str = Form(""), confirm: str = Form(""),
+                user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    from examaru import service
+    from examaru.images import job
+
+    exam, target, word, description = _service_target(db, action, _opt_int(exam_id), _opt_int(user_id))
+    back = f"/admin/service/confirm?action={action}&exam_id={exam_id}&user_id={user_id}"
+    if confirm.strip().lower() != word.lower():
+        flash(request, f"Bestätigung stimmt nicht – bitte „{word}“ eingeben. Nichts wurde gelöscht.",
+              "error")
+        return redirect(back)
+    if action in ("exam", "images") and job.running:
+        flash(request, "Das Daten-Nachladen läuft gerade – bitte erst stoppen. Nichts wurde gelöscht.",
+              "error")
+        return redirect(back)
+    if action == "exam":
+        counts = service.delete_exam(db, exam.id)
+    elif action == "images":
+        counts = service.delete_images(db, exam.id if exam else None)
+    else:
+        counts = service.delete_progress(db, target.id, exam.id if exam else None)
+    db.commit()
+    summary = ", ".join(f"{n} {COUNT_LABELS.get(k, k)}" for k, n in counts.items() if n)
+    flash(request, f"Gelöscht: {description}" + (f" ({summary})." if summary else "."), "success")
+    return redirect("/admin/service")

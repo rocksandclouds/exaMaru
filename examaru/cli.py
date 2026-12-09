@@ -119,7 +119,7 @@ def cmd_images_fetch(args: argparse.Namespace) -> int:
     from examaru.images import fetch_images_cli
 
     return fetch_images_cli(exam=args.exam, retry_errors=args.retry_errors, force=args.force,
-                            limit=args.limit)
+                            limit=args.limit, cache_dir=args.cache, media_id=args.media_id)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -162,6 +162,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--retry-errors", action="store_true", help="fehlgeschlagene erneut versuchen")
     p.add_argument("--force", action="store_true", help="alle Fragen erneut prüfen")
     p.add_argument("--limit", type=int, help="höchstens N Fragen")
+    p.add_argument("--media-id", metavar="ID",
+                   help="Medien-ID der Prüfung setzen (Ordner …/exam-media/<ID>/, braucht --exam)")
+    p.add_argument("--cache", metavar="DIR",
+                   help="Seiten aus dem Scraper-Cache (.examtopics_cache) lesen statt neu laden")
     p.set_defaults(func=cmd_images_fetch)
     return parser
 

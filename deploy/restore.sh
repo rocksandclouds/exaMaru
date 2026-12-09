@@ -3,9 +3,15 @@
 #   bash /opt/examaru/deploy/restore.sh /var/backups/examaru/examaru-db-20260101-031500.dump [media.tar.gz]
 # WARNING: replaces the current database content.
 set -Eeuo pipefail
+# pct exec passes the host locale (often not installed in the container) and cwd /root,
+# which sudo -u postgres cannot enter: use C.UTF-8 and / to avoid warnings.
+export LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=
 APP_DIR="${EXAMARU_DIR:-/opt/examaru}"
 DUMP="${1:?Pfad zur .dump-Datei angeben}"
 MEDIA="${2:-}"
+DUMP="$(realpath "$DUMP")"
+[[ -z "$MEDIA" ]] || MEDIA="$(realpath "$MEDIA")"
+cd /
 [[ -f "$DUMP" ]] || { echo "Datei nicht gefunden: $DUMP" >&2; exit 1; }
 ENV_FILE="$APP_DIR/.env"
 DB_URL="$(sed -n 's/^EXAMARU_DATABASE_URL=//p' "$ENV_FILE" | tail -n1)"

@@ -31,6 +31,15 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 
 * Fragetext: `Show Suggested Answer` am Ende entfernen, danach die angehängte
   Optionsliste (`A. … B. …`) abschneiden.
+* Neuere Scraper-Versionen liefern `options: {}` und hängen die Optionen an den Fragetext
+  an → `split_inline_options` (letztes `A.`, dem fortlaufend `B.`, `C.` … bis zum Textende
+  folgen; mind. 2 Optionen; kyrillische Doppelgänger wie `В` werden erkannt).
+* HTML-Entities (`&quot;`) werden in `clean_ws` dekodiert, `Submit Cancel` am Kommentarende
+  entfernt.
+* Anzeige: Filter `qtext` (`web/common.py`) setzt Absätze vor typischen Satzanfängen
+  (`You need`, `Which`, `NOTE:` …), Aufzählungen (`•`, `✑`, Dingbats U+2700–27BF → `•`, eine pro
+  Zeile, Absatz nach dem letzten Punkt vor `The …`/`You …`) und zeigt Bild-Platzhalter
+  `[sampleXML/….png]` als „[Abbildung]“. Nur Darstellung, ändert keinen Hash.
 * Diskussion: jeder Kommentar wird beim **ersten** `upvoted N times` abgeschnitten
   (dahinter folgen eingebettete Antworten, die der Scraper zusätzlich als eigene
   Einträge liefert). `Selected Answer: XY` wird als Auswahl erkannt (Buchstaben sortiert,
@@ -53,7 +62,8 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 ## Datenmodell (`examaru/models.py`)
 
 * `users` – id, username (unique), password_hash, is_admin, created_at, last_login_at
-* `exams` – id, code (unique, z. B. `SC-300`), vendor (aus URL, z. B. `microsoft`), name
+* `exams` – id, code (unique, z. B. `SC-300`), vendor (aus URL, z. B. `microsoft`), name,
+  media_id (Ordner `…/assets/media/exam-media/<media_id>/`, für Bild-Platzhalter)
 * `questions` – id, exam_id, **url (unique, fachlicher Schlüssel)**, topic, number,
   question_no, text, options (JSONB `{"A": "…"}`), kind, choose_count,
   community_answer (Buchstaben, z. B. `BD`, oder NULL), community_consensus (0..1 / NULL),
@@ -61,7 +71,9 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
   community_answer_raw, most_voted, vote_counts (JSONB), discussion (JSONB-Liste
   `{text, upvotes, selected}`), selection_counts (JSONB), **content_hash**,
   is_archived, archived_at, needs_review, review_reason, created_at, updated_at,
-  last_import_id, images_status, images_checked_at
+  last_import_id, images_status, images_error, images_checked_at, **emails** (JSONB-Liste,
+  entschlüsselte Cloudflare-Adressen für `[email protected]`; NULL = noch nicht versucht,
+  `[]` = nichts passendes; Import setzt bei Text-/Optionsänderung auf NULL)
 * `answer_overrides` – question_id (PK), answer (Buchstaben) **oder** answer_text
   (Lernkarten), note, user_id, created_at, updated_at. **Wird vom Import nie geschrieben.**
 * `question_images` – id, question_id, role (`question`/`answer`), position, source_url,
@@ -118,12 +130,14 @@ examaru/
   images.py      Bilder nachladen
   auth.py        Passwort-Hashing, Benutzer
   stats.py       Statistiken
+  service.py     Service: Prüfung / Bild-Daten / Lernfortschritt löschen (je *_counts + Aktion)
   cli.py         CLI `examaru …`
   web/
     app.py       App-Factory (Middleware, Router) – `examaru.web.app:app`
     common.py    Templates, render(), Abhängigkeiten (get_db, current_user, admin_user),
                  Origin-Check. Routen importieren NUR hieraus (sonst Zirkelimport!)
     routes_*.py  auth / study (Lernen, Ausgeblendet, Statistik, Medien) / admin
+                 (Admin-Reiter: Fragen, Import, Daten nachladen, Benutzer, Service)
     templates/   Jinja2 (admin/ für Verwaltung), static/ (app.css, app.js)
 alembic/         Migrationen
 deploy/          install.sh, update.sh, backup.sh, systemd-Units, Community-Script-Entwurf
@@ -139,6 +153,34 @@ tests/           pytest
 * Web: ein Hintergrund-Thread pro Prozess (`images.job`) → uvicorn mit **einem** Worker
   betreiben. CLI: `examaru images fetch`.
 * Anti-Bot-Seiten werden erkannt (wie im Scraper) und als Fehler markiert.
+* Alternativ Seiten aus dem HTML-Cache des Scrapers (`.examtopics_cache/<sha1(url)>.html`):
+  `ScraperCache`, CLI `--cache DIR` bzw. `EXAMARU_SCRAPER_CACHE_DIR`. Dann wird nur das Bild
+  geladen, die Seite nie (fehlt sie → Fehler „nicht im Scraper-Cache“).
+* `/assets/media/…` (alte Exhibit-URLs) gilt als Bild, andere `/assets/` nicht.
+* Platzhalter `[sampleXML/xmlfile-P_N.png]` im Fragetext (ExamTopics hat dort kein `<img>`
+  mehr): URL `https://www.examtopics.com/assets/media/exam-media/<exam.media_id>/<P:05><N:05>.png`,
+  Bild mit Rolle `question` und `position` = Index des Platzhalters; Seitenbilder folgen danach.
+  `media_id` wird aus Seiten erkannt oder vom Admin gesetzt (setzt betroffene Fragen auf offen).
+  Teilweise geladene Fragen behalten Status `error` (erneut versuchbar).
+* E-Mail-Adressen: ExamTopics versteckt sie per Cloudflare (`data-cfemail`, XOR mit erstem
+  Byte), der Scraper liefert `[email protected]`. Beim Nachladen liest `extract_emails` sie aus
+  `.question-body` (ohne Lösungsbox) und speichert sie in `questions.emails`, wenn die Anzahl
+  zu den Platzhaltern in Text + Optionen passt. Anzeige über `Question.display_text` /
+  `display_options` (`parsing.apply_emails`), gespeicherter Text bleibt unverändert (Hash!).
+  `select_pending` nimmt Fragen mit Platzhalter und `emails IS NULL` auch ohne `--force` mit.
+* Anzeige: Filter `qtext(images)` ersetzt den n-ten Platzhalter `[….png]` durch das
+  Fragebild mit `position` n; übrige Bilder folgen unter dem Text.
+
+## Service (Verwaltung → Service, `examaru/service.py`)
+
+* Prüfung löschen (inkl. Fragen, Korrekturen, Bilder, Importberichte, Lernstände aller
+  Benutzer), Bild-Daten löschen (pro Prüfung/alle; Status zurück auf offen, E-Mails bleiben),
+  Lernfortschritt eines Benutzers löschen (pro Prüfung/alle; inkl. ausgeblendet, Runden,
+  Statistik).
+* Ablauf: Auswahl → Bestätigungsseite mit Zählern (`*_counts`) → Eingabe des Prüfungscodes
+  bzw. Benutzernamens (`ALLE` für alle Bilder) → POST `/admin/service/run`. Löschen per
+  Core-`DELETE` über die `ON DELETE CASCADE`-Fremdschlüssel; nicht mehr referenzierte
+  Mediendateien werden entfernt (`cleanup_media`). Gesperrt, solange das Nachladen läuft.
 
 ## Konventionen
 

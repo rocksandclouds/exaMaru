@@ -46,6 +46,8 @@ class Settings(BaseSettings):
 
     # Image fetcher
     image_fetch_delay_seconds: float = 3.0
+    # HTML cache of the examtopics-scraper (.examtopics_cache): pages are read from there
+    scraper_cache_dir: Path | None = None
     image_fetch_timeout_seconds: float = 30.0
     image_fetch_user_agent: str = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
