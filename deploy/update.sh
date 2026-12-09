@@ -31,7 +31,12 @@ else
 fi
 
 info "Abhängigkeiten …"
-"$APP_DIR/.venv/bin/pip" install -q "$APP_DIR"
+if [[ "${EXAMARU_SCRAPER:-1}" == "1" ]]; then
+  "$APP_DIR/.venv/bin/pip" install -q "${APP_DIR}[scraper]"
+  bash "$APP_DIR/deploy/scraper-browser.sh" || info "Achtung: Camoufox-Browser nicht eingerichtet"
+else
+  "$APP_DIR/.venv/bin/pip" install -q "$APP_DIR"
+fi
 
 info "Migrationen …"
 (cd "$APP_DIR" && runuser -u examaru -- "$APP_DIR/.venv/bin/alembic" upgrade head)

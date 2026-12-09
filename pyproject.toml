@@ -26,6 +26,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pyflakes>=3"]
+# ExamTopics scraper (fork), pinned to a commit; no automatic updates.
+scraper = [
+    "examtopics-scraper @ https://github.com/rocksandclouds/examtopics-scraper/archive/093bd8b467e2bc1b409fd43ffab2bdfc57152824.tar.gz",
+]
 
 [project.scripts]
 examaru = "examaru.cli:main"

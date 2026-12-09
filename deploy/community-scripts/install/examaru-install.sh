@@ -22,8 +22,10 @@ msg_info "Setting up exaMaru"
 useradd --system --home-dir /opt/examaru --shell /usr/sbin/nologin examaru
 cd /opt/examaru || exit
 $STD uv venv --clear .venv --python=python3
-$STD uv pip install . --python .venv/bin/python
+$STD uv pip install ".[scraper]" --python .venv/bin/python
 mkdir -p /opt/examaru/data/media
+chown -R examaru:examaru /opt/examaru/data
+$STD bash /opt/examaru/deploy/scraper-browser.sh
 SECRET_KEY="$(openssl rand -hex 32)"
 cat <<ENVFILE >/opt/examaru/.env
 EXAMARU_DATABASE_URL=postgresql+psycopg://${PG_DB_USER}:${PG_DB_PASS}@localhost:5432/${PG_DB_NAME}

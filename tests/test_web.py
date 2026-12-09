@@ -214,3 +214,18 @@ def test_admin_exam_media_id_reopens_placeholder_questions(client, db):
     assert db.get(Exam, exam.id).media_id == "04262"
     assert db.get(Question, q.id).images_status is None
     assert 'value="04262"' in client.get("/admin/imports").text
+
+
+def test_scrape_page_and_validation(client, monkeypatch):
+    from examaru import scrape
+
+    login(client)
+    page = client.get("/admin/scrape").text
+    assert "Prüfung von ExamTopics scrapen" in page and 'href="/admin/scrape"' in page
+    monkeypatch.setattr(scrape, "scraper_available", lambda: True)
+    r = client.post("/admin/scrape/start", data={"provider": "microsoft", "exam": "../x"},
+                    follow_redirects=True)
+    assert "Ungültige Angabe" in r.text and not scrape.job.running
+    assert client.get("/admin/scrape/log").status_code == 200
+    login(client, "learner", "learnpass1")
+    assert client.get("/admin/scrape", follow_redirects=False).status_code in (303, 403)

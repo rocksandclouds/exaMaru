@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Scrapen{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+{% include "admin/_nav.html" %}
+<section class="card">
+  <h2>Prüfung von ExamTopics scrapen</h2>
+  {% if not available %}
+  <p class="bad">Der Scraper ist nicht installiert. Bei einer Installation über <code>deploy/install.sh</code> wird er
+    automatisch mit eingerichtet (Paket <code>examtopics-scraper</code>).</p>
+  {% endif %}
+  <p class="muted small">Der Scraper sucht alle Diskussionen der Prüfung auf ExamTopics, lädt die Fragen und
+    speichert sie als JSON. Danach importiert exaMaru die Datei (bei unvollständigem Lauf als Teil-Import, es wird
+    dann nichts archiviert) und lädt – auf Wunsch – Bilder und E-Mail-Adressen aus den bereits geladenen Seiten nach.</p>
+  <p class="muted small">Die Suche läuft über <em>alle</em> Diskussionsseiten des Anbieters und dauert bei großen
+    Anbietern lange (Microsoft: über 1 500 Seiten, ca. 2 Stunden), weil zwischen den Abrufen bewusst gewartet wird.
+    Seiten werden zwischengespeichert: ein erneuter Lauf (nach Abbruch oder für eine weitere Prüfung desselben
+    Anbieters innerhalb von 24 Stunden) geht deutlich schneller. Ein Neustart des Dienstes bricht den Lauf ab.</p>
+  {% if job.running %}
+  {% set st = p.status %}
+  <div class="progress-box" data-autorefresh="5000">
+    <p><strong>Läuft</strong>: {{ p.provider }} / {{ p.exam }} – seit {{ p.started_at|dt }}</p>
+    {% if p.step == "scrape" %}
+      <p class="small">{{ p.phase_text or "Start" }}
+      {% if st.phase == "links" and st.pages_total %} · Seite {{ st.pages_done }} / {{ st.pages_total }} · {{ st.links or 0 }} Fragen gefunden{% endif %}
+      {% if st.phase == "questions" %} · {{ st.questions_done }} / {{ st.questions_total }}{% if st.questions_failed %} · Fehler {{ st.questions_failed }}{% endif %}{% endif %}</p>
+      {% if st.phase == "links" and st.pages_total %}<div class="progress"><span style="width: {{ st.pages_done / st.pages_total * 100 }}%"></span></div>{% endif %}
+      {% if st.phase == "questions" and st.questions_total %}<div class="progress"><span style="width: {{ st.questions_done / st.questions_total * 100 }}%"></span></div>{% endif %}
+    {% elif p.step == "import" %}
+      <p class="small">Importiere …</p>
+    {% elif p.step == "data" %}
+      {% set d = p.data_progress %}
+      <p class="small">{{ p.import_summary }}</p>
+      <p class="small">Daten nachladen{% if d %}: {{ d.done }} / {{ d.total }} · mit Bildern {{ d.ok }} · Fehler {{ d.error }} · E-Mail-Adressen {{ d.emails }}{% endif %}</p>
+      {% if d and d.total %}<div class="progress"><span style="width: {{ d.done / d.total * 100 }}%"></span></div>{% endif %}
+    {% endif %}
+    <form method="post" action="/admin/scrape/stop"><button class="btn btn-bad small">Stoppen</button></form>
+    {% if p.log %}<pre class="log">{{ p.log|join("\n") }}</pre>{% endif %}
+  </div>
+  {% else %}
+    {% if p.finished_at %}
+    <div class="progress-box">
+      <p><strong>Letzter Lauf</strong>: {{ p.provider }} / {{ p.exam }} – {{ p.finished_at|dt }} · Scraper: {{ p.result or "–" }}</p>
+      {% if p.import_summary %}<p class="small">Import: {{ p.import_summary }}{% if p.import_id %} · <a href="/admin/imports/{{ p.import_id }}">Bericht</a>{% endif %}</p>{% endif %}
+      {% if p.data_summary %}<p class="small">Daten nachladen: {{ p.data_summary }}</p>{% endif %}
+      {% if p.error %}<p class="small bad">{{ p.error }}</p>{% endif %}
+      {% if p.log %}<pre class="log">{{ p.log|join("\n") }}</pre>{% endif %}
+    </div>
+    {% endif %}
+  <form method="post" action="/admin/scrape/start" class="start-form">
+    <label>Anbieter
+      <input name="provider" required placeholder="microsoft" list="providers" value="{{ p.provider }}" autocomplete="off">
+    </label>
+    <label>Prüfungscode
+      <input name="exam" required placeholder="SC-300" list="exam-codes" autocomplete="off">
+    </label>
+    <label class="check"><input type="checkbox" name="fetch_data" value="1" checked> Bilder &amp; E-Mail-Adressen nachladen</label>
+    <label class="check"><input type="checkbox" name="continue_incomplete" value="1" checked> auch bei unvollständiger Suche Fragen laden</label>
+    <button class="btn btn-primary" {% if not available %}disabled{% endif %}>Starten</button>
+  </form>
+  <datalist id="providers">{% for v in exams|map(attribute="vendor")|select|unique %}<option value="{{ v }}">{% endfor %}
+    <option value="microsoft"><option value="amazon"><option value="google"><option value="cisco"><option value="comptia"></datalist>
+  <datalist id="exam-codes">{% for e in exams %}<option value="{{ e.code }}">{% endfor %}</datalist>
+  <p class="small muted">Anbieter und Prüfungscode wie in der ExamTopics-URL
+    (<code>…/exams/<strong>microsoft</strong>/<strong>sc-300</strong>/</code>).
+    Per CLI: <code>examaru scrape microsoft SC-300 [--no-data] [--no-import]</code></p>
+  {% endif %}
+  <p class="small muted">Dateien: <code>{{ dirs.out }}</code> · Cache: <code>{{ dirs.cache }}</code> ·
+    <a href="/admin/scrape/log" target="_blank">vollständiges Protokoll</a></p>
+</section>
+{% endblock %}

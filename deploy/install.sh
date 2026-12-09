@@ -16,6 +16,7 @@
 #   EXAMARU_ADMIN_PASSWORD_FILE  read the password from this file (deleted afterwards)
 #   EXAMARU_SKIP_FETCH=1    use the code already in EXAMARU_DIR (no git clone/fetch),
 #                           e.g. when it was copied in by deploy/pve/examaru-lxc.sh
+#   EXAMARU_SCRAPER=0       do not install the ExamTopics scraper (Camoufox browser)
 set -Eeuo pipefail
 
 REPO="${EXAMARU_REPO:-https://github.com/rocksandclouds/exaMaru.git}"
@@ -122,8 +123,16 @@ chown -R "$APP_USER:$APP_USER" "$APP_DIR/data"
 info "Installiere Python-Abhängigkeiten (venv) …"
 [[ -x "$APP_DIR/.venv/bin/python" ]] || python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -q --upgrade pip
-"$APP_DIR/.venv/bin/pip" install -q "$APP_DIR"
+if [[ "${EXAMARU_SCRAPER:-1}" == "1" ]]; then
+  "$APP_DIR/.venv/bin/pip" install -q "${APP_DIR}[scraper]"
+else
+  "$APP_DIR/.venv/bin/pip" install -q "$APP_DIR"
+fi
 ok "Python-Umgebung bereit"
+
+if [[ "${EXAMARU_SCRAPER:-1}" == "1" ]]; then
+  bash "$APP_DIR/deploy/scraper-browser.sh" || info "Achtung: Camoufox-Browser nicht eingerichtet – der Scraper nutzt dann nur HTTP (später erneut: bash $APP_DIR/deploy/scraper-browser.sh)"
+fi
 
 info "Datenbank-Migrationen …"
 (cd "$APP_DIR" && runuser -u "$APP_USER" -- "$APP_DIR/.venv/bin/alembic" upgrade head)
