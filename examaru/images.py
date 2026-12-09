@@ -20,11 +20,12 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
-from sqlalchemy import or_, select
+from sqlalchemy import String, and_, cast, or_, select
 from sqlalchemy.orm import Session
 
 from examaru.config import Settings, get_settings
 from examaru.models import Exam, Question, QuestionImage, utcnow
+from examaru.parsing import count_email_placeholders, decode_cfemail
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 ANSWER_SELECTORS = ".question-answer, .correct-answer-box, .correct-answer, .answer-description"
@@ -109,6 +110,30 @@ class ScraperCache:
         return None
 
 
+def extract_emails(html: str) -> list[str]:
+    """Cloudflare-protected addresses in the question body (without the answer box), in
+    page order. ``<a href="/cdn-cgi/l/email-protection#…">`` and ``data-cfemail`` elements."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    body = soup.select_one(".question-body") or soup.select_one(".discussion-header-container")
+    if body is None:
+        return []
+    skip = {id(el) for box in body.select(ANSWER_SELECTORS) for el in box.find_all(True)}
+    result: list[str] = []
+    for el in body.find_all(True):
+        if id(el) in skip:
+            continue
+        encoded = el.get("data-cfemail")
+        if not encoded:
+            href = el.get("href") or ""
+            if "/cdn-cgi/l/email-protection#" not in href or el.find(attrs={"data-cfemail": True}):
+                continue
+            encoded = href.split("#", 1)[1]
+        email = decode_cfemail(encoded)
+        if email:
+            result.append(email)
+    return result
+
+
 def _request(client: httpx.Client, url: str, settings: Settings, attempts: int = 3) -> httpx.Response:
     last: Exception | None = None
     for attempt in range(attempts):
@@ -170,6 +195,15 @@ def detect_media_id(*texts: str) -> str | None:
     return None
 
 
+def restore_emails(question: Question, html: str) -> None:
+    """Store the decoded addresses if they match the '[email protected]' placeholders."""
+    wanted = count_email_placeholders(question.text, question.options)
+    if not wanted:
+        return
+    emails = extract_emails(html)
+    question.emails = emails if len(emails) == wanted else []
+
+
 def reopen_placeholder_questions(session: Session, exam_id: int) -> int:
     """Mark questions with image placeholders as not yet checked (after a media id change)."""
     questions = session.scalars(select(Question).where(
@@ -213,6 +247,7 @@ def fetch_for_question(session: Session, question: Question, client: httpx.Clien
     try:
         html, page_url = _load_page(question, client, settings, cache)
         found = extract_image_urls(html, page_url)
+        restore_emails(question, html)
     except FetchError as exc:
         errors.append(str(exc))
 
@@ -268,7 +303,10 @@ def select_pending(session: Session, exam_id: int | None, retry_errors: bool, fo
     if exam_id:
         stmt = stmt.where(Question.exam_id == exam_id)
     if not force:
-        cond = [Question.images_status.is_(None)]
+        cond = [Question.images_status.is_(None),
+                # hidden e-mail addresses not restored yet
+                and_(Question.emails.is_(None), or_(Question.text.ilike("%email%protected%"),
+                                                     cast(Question.options, String).ilike("%email%protected%")))]
         if retry_errors:
             cond.append(Question.images_status == "error")
         stmt = stmt.where(or_(*cond))

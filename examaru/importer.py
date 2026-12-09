@@ -56,6 +56,8 @@ def _apply_scraped(q: Question, p: ParsedQuestion) -> None:
     q.question_no = p.question_no
     q.topic = p.topic
     q.number = p.number
+    if q.text != p.text or q.options != p.options:
+        q.emails = None  # decoded addresses belong to the old text; restore again
     q.text = p.text
     q.options = p.options
     q.kind = p.kind

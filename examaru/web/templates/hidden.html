@@ -20,7 +20,7 @@
   <li class="card qrow">
     <div>
       <div class="small muted">{{ q.exam.code }} · {{ q.sort_label }} · ausgeblendet {{ s.hidden_at|dt }}{% if q.is_archived %} · archiviert{% endif %}</div>
-      <div class="clamp">{{ q.text }}</div>
+      <div class="clamp">{{ q.display_text }}</div>
     </div>
     <form method="post" action="/hidden/{{ q.id }}/unhide"><button class="btn small">Einblenden</button></form>
   </li>

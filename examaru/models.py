@@ -20,6 +20,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from examaru.parsing import apply_emails
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -102,6 +104,10 @@ class Question(Base):
     # Image fetcher: NULL = never tried, 'ok', 'none' (no images), 'error'
     images_status: Mapped[str | None] = mapped_column(String(16))
     images_error: Mapped[str | None] = mapped_column(Text)
+    # E-mail addresses hidden by Cloudflare ('[email protected]'), decoded from the page in
+    # text/option order; applied only for display, never written by the import.
+    # NULL = not tried yet, [] = nothing found.
+    emails: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     images_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     exam: Mapped[Exam] = relationship(back_populates="questions")
@@ -115,6 +121,15 @@ class Question(Base):
     )
 
     # --- effective answer -------------------------------------------------
+    @property
+    def display_text(self) -> str:
+        """Text with restored e-mail addresses (see ``emails``)."""
+        return apply_emails(self.text, self.options, self.emails)[0]
+
+    @property
+    def display_options(self) -> dict[str, str]:
+        return apply_emails(self.text, self.options, self.emails)[1]
+
     @property
     def effective_answer(self) -> str | None:
         if self.override and self.override.answer:

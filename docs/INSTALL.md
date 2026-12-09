@@ -165,6 +165,14 @@ sind danach wieder „offen“, und unter **Verwaltung → Bilder** reicht „nu
 geprüfte“. Per CLI geht es mit
 `examaru images fetch --exam SC-300 --media-id 04262`.
 
+### Versteckte E-Mail-Adressen
+
+ExamTopics versteckt E-Mail-Adressen vor Spam-Robotern, der Scraper speichert deshalb nur
+„[email protected]“. Beim Bilder-Nachladen entschlüsselt exaMaru die Adressen aus der Seite
+und zeigt sie im Fragetext an. Fragen mit solchen Platzhaltern werden dafür auch von
+„nur noch nicht geprüfte“ erfasst, wenn ihre Bilder schon geladen sind. Adressen in der
+Diskussion bleiben versteckt.
+
 ### Bilder aus dem Scraper-Cache
 
 Der Scraper legt jede abgerufene Seite in `.examtopics_cache` ab. exaMaru kann die Seiten

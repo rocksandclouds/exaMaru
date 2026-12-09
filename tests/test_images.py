@@ -236,3 +236,41 @@ def test_reopen_placeholder_questions(imported):
     db.flush()
     assert reopen_placeholder_questions(db, qs[0].exam_id) == 1
     assert qs[0].images_status is None and qs[1].images_status == "none"
+
+
+def _cf(email: str, key: int = 0x33) -> str:
+    return f"{key:02x}" + "".join(f"{ord(c) ^ key:02x}" for c in email)
+
+
+def test_extract_emails_cloudflare():
+    from examaru.images import extract_emails
+    html = (
+        "<div class='question-body'><p>A user named "
+        f"<a href='/cdn-cgi/l/email-protection' class='__cf_email__' data-cfemail='{_cf('bsmith@fabrikam.com')}'>"
+        "[email&#160;protected]</a> and "
+        f"<a href='/cdn-cgi/l/email-protection#{_cf('admin@contoso.com')}'>mail</a>"
+        f"<span class='correct-answer'><span data-cfemail='{_cf('answer@x.com')}'></span></span>"
+        "</p></div>"
+        f"<div class='discussion'><span data-cfemail='{_cf('other@x.com')}'></span></div>")
+    assert extract_emails(html) == ["bsmith@fabrikam.com", "admin@contoso.com"]
+
+
+def test_fetch_restores_emails_and_selects_pending(imported, settings):
+    db = imported
+    q = db.query(Question).filter_by(number=5).one()
+    q.text = "A user named [email protected] shares a library."
+    q.images_status = "none"
+    db.commit()
+    assert q.id in select_pending(db, None, False, False, None)
+    page = (f"<div class='question-body'>A user named <a class='__cf_email__' "
+            f"data-cfemail='{_cf('bsmith@fabrikam.com')}'>[email protected]</a></div>")
+    handler, _ = _media_handler(page=page)
+    client = make_client(settings, httpx.MockTransport(handler))
+    fetch_for_question(db, q, client, settings)
+    db.commit()
+    assert q.emails == ["bsmith@fabrikam.com"]
+    assert q.display_text == "A user named bsmith@fabrikam.com shares a library."
+    assert q.text.startswith("A user named [email protected]")  # stored text untouched
+    q.images_status = "none"
+    db.commit()
+    assert q.id not in select_pending(db, None, False, False, None)

@@ -23,7 +23,7 @@
   <summary><strong>{{ title }}</strong> ({{ urls|length }})</summary>
   <ul class="plain">
   {% for u in urls %}{% set q = questions.get(u) %}
-    <li>{% if q %}<a href="/admin/questions/{{ q.id }}">{{ q.sort_label }}</a> <span class="clamp-1">{{ q.text }}</span>{% else %}{{ u }}{% endif %}</li>
+    <li>{% if q %}<a href="/admin/questions/{{ q.id }}">{{ q.sort_label }}</a> <span class="clamp-1">{{ q.display_text }}</span>{% else %}{{ u }}{% endif %}</li>
   {% endfor %}
   </ul>
 </details>

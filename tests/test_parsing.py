@@ -324,3 +324,21 @@ def test_format_question_text_arrow_bullets():
                                "Group5 The groups are configured as shown.")
     assert out == ("objects:\n• A device named Device1\n• Groups named Group1 and Group5"
                    "\n\nThe groups are configured as shown.")
+
+
+def _cf(email: str, key: int = 0x5A) -> str:
+    return f"{key:02x}" + "".join(f"{ord(c) ^ key:02x}" for c in email)
+
+
+def test_decode_cfemail_and_apply():
+    from examaru.parsing import apply_emails, decode_cfemail
+    assert decode_cfemail(_cf("bsmith@fabrikam.com")) == "bsmith@fabrikam.com"
+    assert decode_cfemail("zz") is None and decode_cfemail("") is None
+    text, opts = apply_emails("A user named [email protected] shares with [email protected].",
+                              {"B": "[email protected] only", "A": "none"},
+                              ["bsmith@fabrikam.com", "user1@contoso.com", "user2@outlook.com"])
+    assert text == "A user named bsmith@fabrikam.com shares with user1@contoso.com."
+    assert opts == {"A": "none", "B": "user2@outlook.com only"}
+    # count mismatch -> unchanged
+    assert apply_emails("x [email protected]", {}, ["a@b.c", "d@e.f"]) == ("x [email protected]", {})
+    assert apply_emails("x [email protected]", {}, None) == ("x [email protected]", {})

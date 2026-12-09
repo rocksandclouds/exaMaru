@@ -71,7 +71,9 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
   community_answer_raw, most_voted, vote_counts (JSONB), discussion (JSONB-Liste
   `{text, upvotes, selected}`), selection_counts (JSONB), **content_hash**,
   is_archived, archived_at, needs_review, review_reason, created_at, updated_at,
-  last_import_id, images_status, images_checked_at
+  last_import_id, images_status, images_error, images_checked_at, **emails** (JSONB-Liste,
+  entschlüsselte Cloudflare-Adressen für `[email protected]`; NULL = noch nicht versucht,
+  `[]` = nichts passendes; Import setzt bei Text-/Optionsänderung auf NULL)
 * `answer_overrides` – question_id (PK), answer (Buchstaben) **oder** answer_text
   (Lernkarten), note, user_id, created_at, updated_at. **Wird vom Import nie geschrieben.**
 * `question_images` – id, question_id, role (`question`/`answer`), position, source_url,
@@ -158,6 +160,12 @@ tests/           pytest
   Bild mit Rolle `question` und `position` = Index des Platzhalters; Seitenbilder folgen danach.
   `media_id` wird aus Seiten erkannt oder vom Admin gesetzt (setzt betroffene Fragen auf offen).
   Teilweise geladene Fragen behalten Status `error` (erneut versuchbar).
+* E-Mail-Adressen: ExamTopics versteckt sie per Cloudflare (`data-cfemail`, XOR mit erstem
+  Byte), der Scraper liefert `[email protected]`. Beim Nachladen liest `extract_emails` sie aus
+  `.question-body` (ohne Lösungsbox) und speichert sie in `questions.emails`, wenn die Anzahl
+  zu den Platzhaltern in Text + Optionen passt. Anzeige über `Question.display_text` /
+  `display_options` (`parsing.apply_emails`), gespeicherter Text bleibt unverändert (Hash!).
+  `select_pending` nimmt Fragen mit Platzhalter und `emails IS NULL` auch ohne `--force` mit.
 * Anzeige: Filter `qtext(images)` ersetzt den n-ten Platzhalter `[….png]` durch das
   Fragebild mit `position` n; übrige Bilder folgen unter dem Text.
 

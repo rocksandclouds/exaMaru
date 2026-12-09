@@ -21,10 +21,10 @@
 </div>
 {% endif %}
 <article class="card question">
-  <div class="q-text">{{ q.text|qtext(q.images|selectattr('role', 'equalto', 'question')|list) }}</div>
+  <div class="q-text">{{ q.display_text|qtext(q.images|selectattr('role', 'equalto', 'question')|list) }}</div>
   {% if q.options %}
   <div class="options readonly">
-    {% for letter, text in q.options.items() %}
+    {% for letter, text in q.display_options.items() %}
     <div class="option {{ 'is-correct' if letter in (q.effective_answer or '') }}"><span class="letter">{{ letter }}</span><span class="opt-text">{{ text }}</span></div>
     {% endfor %}
   </div>

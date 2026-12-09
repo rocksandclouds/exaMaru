@@ -166,6 +166,44 @@ def split_inline_options(text: str) -> tuple[str, dict[str, str]]:
     return text, {}
 
 
+# Cloudflare hides e-mail addresses on ExamTopics; the scraper only sees this text.
+EMAIL_PLACEHOLDER_RE = re.compile(r"\[email\s*protected\]", re.I)
+
+
+def decode_cfemail(encoded: str) -> str | None:
+    """Decode Cloudflare's data-cfemail hex string (first byte is the XOR key)."""
+    try:
+        data = bytes.fromhex(encoded.strip())
+    except ValueError:
+        return None
+    if len(data) < 2:
+        return None
+    try:
+        return bytes(b ^ data[0] for b in data[1:]).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def count_email_placeholders(text: str, options: dict[str, str]) -> int:
+    return len(EMAIL_PLACEHOLDER_RE.findall(text or "")) + sum(
+        len(EMAIL_PLACEHOLDER_RE.findall(v or "")) for _, v in sorted((options or {}).items()))
+
+
+def apply_emails(text: str, options: dict[str, str], emails: list[str] | None
+                 ) -> tuple[str, dict[str, str]]:
+    """Put decoded addresses back in place of '[email protected]' (text first, then the
+    options in letter order). Only if the numbers match; otherwise nothing changes."""
+    if not emails or count_email_placeholders(text, options) != len(emails):
+        return text, options
+    it = iter(emails)
+
+    def fill(value: str) -> str:
+        return EMAIL_PLACEHOLDER_RE.sub(lambda _m: next(it), value or "")
+
+    text = fill(text)
+    return text, {k: fill(v) for k, v in sorted((options or {}).items())}
+
+
 def parse_choose_count(text: str) -> int | None:
     m = _CHOOSE_RE.search(text or "")
     if not m:
