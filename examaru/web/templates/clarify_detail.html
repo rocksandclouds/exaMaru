@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_macros.html" import discussion_block, images %}
+{% block title %}Klären · {{ q.exam.code }} {{ q.sort_label }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/clarify?{{ params }}">← {{ statuses[status] }}</a>{% if index %} · {{ index }} von {{ total }}{% endif %}</p>
+<h1>{{ q.exam.code }} · {{ q.sort_label }}</h1>
+<div class="tags small">
+  {% if q.override %}<span class="tag tag-override">korrigiert</span>{% elif disputed or not q.community_answer %}<span class="tag tag-warn">umstritten</span>{% endif %}
+  {% if reason %}<span class="tag">{{ reason }}</span>{% endif %}
+  {% if q.needs_review %}<span class="tag tag-warn">zu prüfen: {{ q.review_reason }}</span>{% endif %}
+  {% if (q.choose_count or 1) > 1 %}<span class="tag tag-info">Wähle {{ q.choose_count }}</span>{% endif %}
+  <a class="small" href="{{ q.url }}" target="_blank" rel="noopener noreferrer">Original-Diskussion ↗</a>
+</div>
+
+<article class="card question">
+  <div class="q-text">{{ q.display_text|qtext(question_images) }}</div>
+</article>
+
+{% set current = (q.override.answer if q.override and q.override.answer else q.community_answer) or '' %}
+<form method="post" action="/clarify/{{ q.id }}" class="card stack" id="clarify-form">
+  <input type="hidden" name="exam" value="{{ exam_id or '' }}">
+  <input type="hidden" name="status" value="{{ status }}">
+  <h2>Richtige Antwort festlegen</h2>
+  {% if q.options %}
+  <div class="options">
+    {% set vmap = {} %}{% for v in votes %}{% set _ = vmap.update({v.letter: v}) %}{% endfor %}
+    {% for letter, text in q.display_options.items() %}
+    {% set v = vmap.get(letter) %}
+    <label class="option vote-option">
+      <input type="checkbox" name="opt" value="{{ letter }}" data-letter="{{ letter }}" {% if letter in current %}checked{% endif %}>
+      <span class="letter">{{ letter }}</span>
+      <span class="opt-text">{{ text }}
+        {% if v and v.votes %}<span class="votebar" title="{{ v.votes }} Stimmen"><span style="width: {{ (v.share * 100)|round(1) }}%"></span></span>{% endif %}
+      </span>
+      <span class="mark small">{% if v and v.votes %}{{ (v.share * 100)|round|int }} % · {{ v.votes }}{% endif %}{% if letter in (q.community_answer or '') %}<br>Community{% endif %}</span>
+    </label>
+    {% endfor %}
+  </div>
+  <p class="small muted">Vorausgewählt: {{ 'deine Festlegung' if q.override and q.override.answer else 'Community-Antwort' if q.community_answer else 'nichts' }}.
+    Prozente: Stimmen je Buchstabe (<code>vote_counts</code>). Tasten A–F schalten Optionen um.</p>
+  {% endif %}
+  {% if selections %}
+  <p class="small"><strong>In der Diskussion gewählt:</strong>
+    {% for s in selections %}<span class="tag">{{ s.answer }}: {{ s.count }} ({{ (s.share * 100)|round|int }} %)</span> {% endfor %}</p>
+  {% endif %}
+  {% if q.community_answer_raw %}<p class="small"><strong>Vorgeschlagene Lösung (ExamTopics):</strong> {{ q.community_answer_raw }}</p>{% endif %}
+  {{ images(answer_images) }}
+  <label>Antworttext {% if q.options %}(optional){% else %}(z. B. Hotspot-Lösung){% endif %}
+    <textarea name="answer_text" rows="2">{{ q.override.answer_text if q.override and q.override.answer_text else '' }}</textarea>
+  </label>
+  <label>Notiz / Begründung, Quelle (optional)
+    <textarea name="note" rows="3" placeholder="z. B. Link zur Microsoft-Doku">{{ q.override.note if q.override and q.override.note else '' }}</textarea>
+  </label>
+  <div class="actions">
+    <button class="btn btn-primary" name="action" value="save">Speichern &amp; weiter</button>
+    <button class="btn" name="action" value="skip" formnovalidate>Überspringen</button>
+    {% if q.override %}<button class="btn btn-bad small" name="action" value="reset" onclick="return confirm('Festlegung entfernen? Die Frage ist danach wieder offen.')">Festlegung entfernen</button>{% endif %}
+  </div>
+  {% if q.override %}<p class="small muted">Festgelegt am {{ q.override.updated_at|dt }}{% if q.override.user %} von {{ q.override.user.username }}{% endif %}.</p>{% endif %}
+</form>
+{{ discussion_block(discussion, open=True) }}
+{% endblock %}

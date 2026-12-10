@@ -274,6 +274,9 @@ class StudyRound(Base):
     # [{"qid": 1, "repeat": false}, ...]
     queue: Mapped[list[Any]] = mapped_column(default=list)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # Questions were shuffled when the round was built / options are shown in random order
+    shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    shuffle_options: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

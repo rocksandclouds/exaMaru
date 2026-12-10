@@ -19,6 +19,7 @@ from examaru.study import (
     answer_at_position,
     current_item,
     mark_known,
+    option_view,
     round_summary,
     self_rate,
     set_hidden,
@@ -26,7 +27,7 @@ from examaru.study import (
     submit_answer,
     unhide_all,
 )
-from examaru.web.common import current_user, flash, get_db, redirect, render
+from examaru.web.common import current_user, flash, get_db, opt_int, redirect, render
 
 router = APIRouter()
 
@@ -34,7 +35,14 @@ router = APIRouter()
 @router.get("/")
 def dashboard(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     overviews = exam_overviews(db, user.id)
-    return render(request, "dashboard.html", {"overviews": overviews})
+    # Pre-select the shuffle switches as in the user's last round.
+    last = db.scalar(select(StudyRound).where(StudyRound.user_id == user.id)
+                     .order_by(StudyRound.created_at.desc()).limit(1))
+    return render(request, "dashboard.html", {
+        "overviews": overviews,
+        "shuffle_questions": bool(last and last.shuffle_questions),
+        "shuffle_options": bool(last and last.shuffle_options),
+    })
 
 
 @router.post("/study/start")
@@ -43,13 +51,17 @@ def study_start(
     exam_id: int = Form(...),
     mode: str = Form("leitner"),
     size: int = Form(20),
+    shuffle_questions: str = Form(""),
+    shuffle_options: str = Form(""),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     if db.get(Exam, exam_id) is None:
         raise HTTPException(404)
     try:
-        rnd = start_round(db, user.id, exam_id, mode, size)
+        rnd = start_round(db, user.id, exam_id, mode, size,
+                          shuffle_questions=bool(shuffle_questions),
+                          shuffle_options=bool(shuffle_options))
     except StudyError as exc:
         flash(request, str(exc), "error")
         return redirect("/")
@@ -94,7 +106,11 @@ def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends
                           for i in rnd.queue[rnd.position + 1:])
     discussion = sorted(question.discussion or [], key=lambda c: -int(c.get("upvotes") or 0))
     settings = get_settings()
+    options = option_view(question, rnd)
+    labels = {o["letter"]: o["label"] for o in options}
     return render(request, "study.html", {
+        "options": options,
+        "labels": labels if any(k != v for k, v in labels.items()) else None,
         "rnd": rnd,
         "item": item,
         "q": question,
@@ -199,8 +215,9 @@ def study_end(rid: int, user: User = Depends(current_user), db: Session = Depend
 
 
 @router.get("/hidden")
-def hidden_list(request: Request, exam: int | None = None, user: User = Depends(current_user),
+def hidden_list(request: Request, exam: str = "", user: User = Depends(current_user),
                 db: Session = Depends(get_db)):
+    exam = opt_int(exam)
     stmt = (
         select(Question, CardState)
         .join(CardState, CardState.question_id == Question.id)
@@ -237,8 +254,9 @@ def hidden_unhide_all(request: Request, exam_id: int | None = Form(None),
 
 
 @router.get("/stats")
-def stats_view(request: Request, exam: int | None = None, user: User = Depends(current_user),
+def stats_view(request: Request, exam: str = "", user: User = Depends(current_user),
                db: Session = Depends(get_db)):
+    exam = opt_int(exam)
     overviews = exam_overviews(db, user.id)
     selected = next((o for o in overviews if o.exam.id == exam), overviews[0] if overviews else None)
     stats = exam_stats(db, user.id, selected) if selected else None

@@ -18,6 +18,7 @@
     <a href="/stats" {% if request.url.path.startswith('/stats') %}aria-current="page"{% endif %}>Statistik</a>
     <a href="/hidden" {% if request.url.path.startswith('/hidden') %}aria-current="page"{% endif %}>Ausgeblendet</a>
     {% if user.is_admin %}
+    <a href="/clarify" {% if request.url.path.startswith('/clarify') %}aria-current="page"{% endif %} title="Fragen ohne eindeutige Antwort klären">Klären</a>
     <a href="/admin/questions" {% if request.url.path.startswith('/admin') %}aria-current="page"{% endif %}>Admin</a>
     {% endif %}
     <a href="/account" {% if request.url.path.startswith('/account') %}aria-current="page"{% endif %} title="Konto">{{ user.username }}</a>

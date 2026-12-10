@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session, selectinload
 from examaru.auth import UserError, create_user, set_password
 from examaru.config import get_settings
 from examaru.importer import ImportFailed, import_questions
-from examaru.models import AnswerOverride, Exam, Import, Question, User, utcnow
+from examaru.models import Exam, Import, Question, User, utcnow
 from examaru.parsing import exam_code_from_filename, looks_partial
-from examaru.web.common import admin_user, flash, get_db, redirect, render
+from examaru.web.common import admin_user, flash, get_db, opt_int, redirect, render
 
 router = APIRouter(prefix="/admin")
 PAGE_SIZE = 50
@@ -121,7 +121,7 @@ FILTERS = {
 @router.get("/questions")
 def questions_list(
     request: Request,
-    exam: int | None = None,
+    exam: str = "",
     f: str = "all",
     q: str = "",
     page: int = 1,
@@ -129,6 +129,7 @@ def questions_list(
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
+    exam = opt_int(exam)
     stmt = select(Question).options(selectinload(Question.override), selectinload(Question.exam))
     if exam:
         stmt = stmt.where(Question.exam_id == exam)
@@ -194,26 +195,17 @@ def question_detail(qid: int, request: Request, back: str = "", user: User = Dep
 @router.post("/questions/{qid}/override")
 async def question_override(qid: int, request: Request, user: User = Depends(admin_user),
                             db: Session = Depends(get_db)):
+    from examaru.clarify import save_override
+
     form = await request.form()
     question = _get_question(db, qid)
-    valid = set(question.options or {})
-    letters = "".join(sorted({str(v).upper() for v in form.getlist("opt")} & valid))
-    answer_text = str(form.get("answer_text") or "").strip()
-    note = str(form.get("note") or "").strip()
     back = str(form.get("back") or "")
-    if not letters and not answer_text:
-        flash(request, "Bitte Antwortbuchstaben wählen oder einen Antworttext eingeben.", "error")
+    try:
+        save_override(question, "".join(str(v) for v in form.getlist("opt")),
+                      str(form.get("answer_text") or ""), str(form.get("note") or ""), user.id)
+    except ValueError as exc:
+        flash(request, str(exc), "error")
         return redirect(f"/admin/questions/{qid}?back={back}")
-    now = utcnow()
-    if question.override is None:
-        question.override = AnswerOverride(created_at=now)
-    question.override.answer = letters or None
-    question.override.answer_text = answer_text or None
-    question.override.note = note or None
-    question.override.user_id = user.id
-    question.override.updated_at = now
-    question.needs_review = False
-    question.review_reason = None
     db.commit()
     flash(request, "Korrektur gespeichert.", "success")
     return redirect(f"/admin/questions/{qid}?back={back}")
@@ -523,10 +515,6 @@ def _service_counts(db: Session, action: str, exam: Exam | None, target: User | 
     return service.progress_counts(db, target.id, exam.id if exam else None)
 
 
-def _opt_int(value: str | None) -> int | None:
-    return int(value) if value and value.strip().isdigit() else None
-
-
 @router.get("/service")
 def service_page(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db)):
     exams = db.scalars(select(Exam).order_by(Exam.code)).all()
@@ -540,7 +528,7 @@ def service_page(request: Request, user: User = Depends(admin_user), db: Session
 @router.get("/service/confirm")
 def service_confirm(request: Request, action: str, exam_id: str = "", user_id: str = "",
                     user: User = Depends(admin_user), db: Session = Depends(get_db)):
-    exam, target, word, description = _service_target(db, action, _opt_int(exam_id), _opt_int(user_id))
+    exam, target, word, description = _service_target(db, action, opt_int(exam_id), opt_int(user_id))
     counts = _service_counts(db, action, exam, target)
     return render(request, "admin/service_confirm.html", {
         "action": action, "title": SERVICE_ACTIONS[action], "description": description,
@@ -555,7 +543,7 @@ def service_run(request: Request, action: str = Form(...), exam_id: str = Form("
     from examaru import service
     from examaru.images import job
 
-    exam, target, word, description = _service_target(db, action, _opt_int(exam_id), _opt_int(user_id))
+    exam, target, word, description = _service_target(db, action, opt_int(exam_id), opt_int(user_id))
     back = f"/admin/service/confirm?action={action}&exam_id={exam_id}&user_id={user_id}"
     if confirm.strip().lower() != word.lower():
         flash(request, f"Bestätigung stimmt nicht – bitte „{word}“ eingeben. Nichts wurde gelöscht.",

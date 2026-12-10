@@ -8,7 +8,7 @@
   <span class="tag">{{ {'single': 'Einfachauswahl', 'multi': 'Mehrfachauswahl', 'flashcard': 'Lernkarte'}[q.kind] }}</span>
   {% if q.is_archived %}<span class="tag">archiviert {{ q.archived_at|dt }}</span>{% endif %}
   {% if q.needs_review %}<span class="tag tag-warn">zu prüfen</span>{% endif %}
-  {% if disputed %}<span class="tag tag-warn">umstritten</span>{% endif %}
+  {% if q.override %}<span class="tag tag-override">korrigiert</span>{% elif disputed %}<span class="tag tag-warn">umstritten</span>{% endif %}
   <span class="tag">Basis: {{ q.answer_basis or '–' }}</span>
 </div>
 {% if q.needs_review %}

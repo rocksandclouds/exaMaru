@@ -32,7 +32,7 @@
       <div class="tags small">
         {% if q.override %}<span class="tag tag-override">korrigiert</span>{% endif %}
         {% if q.needs_review %}<span class="tag tag-warn">zu prüfen</span>{% endif %}
-        {% if q.is_disputed(settings.disputed_threshold) %}<span class="tag tag-warn">umstritten</span>{% endif %}
+        {% if q.is_disputed(settings.disputed_threshold) and not q.override %}<span class="tag tag-warn">umstritten</span>{% endif %}
         {% if q.is_archived %}<span class="tag">archiviert</span>{% endif %}
         {% if q.kind == 'multi' %}<span class="tag tag-info">Mehrfach</span>{% endif %}
       </div>

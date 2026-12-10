@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Klären{% endblock %}
+{% block content %}
+<h1>Klären</h1>
+<p class="muted small">Fragen ohne eindeutige Community-Antwort: Konsens unter {{ (threshold * 100)|round|int }} %
+  (<code>EXAMARU_DISPUTED_THRESHOLD</code>) oder gar keine Antwort ermittelbar. Prüfen, recherchieren, die richtige
+  Antwort festlegen – danach gilt sie beim Lernen und die Frage ist als <span class="tag tag-override">korrigiert</span>
+  markiert statt <span class="tag tag-warn">umstritten</span>.</p>
+<nav class="tabs">
+  {% for key, label in statuses.items() %}
+  <a href="?exam={{ exam_id or '' }}&status={{ key }}" {% if status == key %}aria-current="page"{% endif %}>{{ label }} ({{ counts[key] }})</a>
+  {% endfor %}
+</nav>
+<form method="get" class="filters">
+  <input type="hidden" name="status" value="{{ status }}">
+  <select name="exam" onchange="this.form.submit()">
+    <option value="">Alle Prüfungen</option>
+    {% for e in exams %}<option value="{{ e.id }}" {% if exam_id == e.id %}selected{% endif %}>{{ e.label }}</option>{% endfor %}
+  </select>
+  <noscript><button class="btn">Filtern</button></noscript>
+  {% if rows %}<a class="btn btn-primary" href="/clarify/next?{{ params }}">{{ 'Klären starten' if status == 'open' else 'Durchgehen' }} →</a>{% endif %}
+</form>
+{% if status == 'review' %}<p class="small muted">Geklärte Fragen, deren Text, Optionen oder Community-Antwort sich beim Import geändert haben.</p>{% endif %}
+<ul class="qlist">
+  {% for q in rows %}
+  <li class="card qrow">
+    <a class="qlink" href="/clarify/{{ q.id }}?{{ params }}">
+      <div class="small muted">
+        {{ q.exam.code }} · {{ q.sort_label }} · {{ reason(q) }}
+        {% if q.community_answer %} · Community {{ q.community_answer }}{% endif %}
+        {% if q.override and q.override.answer %} · festgelegt <strong>{{ q.override.answer }}</strong>{% endif %}
+      </div>
+      <div class="clamp">{{ q.display_text }}</div>
+      <div class="tags small">
+        {% if q.override %}<span class="tag tag-override">korrigiert</span>{% else %}<span class="tag tag-warn">umstritten</span>{% endif %}
+        {% if q.needs_review %}<span class="tag tag-warn">zu prüfen</span>{% endif %}
+        {% if q.kind == 'multi' or (q.choose_count or 1) > 1 %}<span class="tag tag-info">Mehrfach</span>{% endif %}
+      </div>
+    </a>
+  </li>
+  {% else %}
+  <li class="card">{{ 'Nichts zu klären 🎉' if status == 'open' else 'Keine Fragen.' }}</li>
+  {% endfor %}
+</ul>
+{% if rows|length >= 200 %}<p class="small muted">Es werden die ersten 200 angezeigt.</p>{% endif %}
+{% endblock %}

@@ -14,10 +14,14 @@ LXC-Container (Debian 12/13) mit PostgreSQL, ohne Docker.
   Konsens in %. Hotspot- und Drag-&-Drop-Fragen werden zu Lernkarten mit Selbstbewertung.
 * **Korrekturen** (Overrides) mit Notiz. Ein Re-Import überschreibt sie nie. Ändert sich
   die Frage, wird sie als „zu prüfen“ markiert.
+* **Klären:** Fragen ohne eindeutige Community-Antwort (geringer Konsens oder keine Antwort)
+  der Reihe nach durchgehen: Stimmen je Option, Diskussion, Original-Link. Danach die richtige
+  Antwort festlegen. Die Frage gilt dann als „korrigiert“ statt „umstritten“.
 * **Karteikasten** mit 5 Fächern und rundenbasierten Intervallen. Häufig falsch
   beantwortete Fragen kommen zuerst, Fehler kommen in derselben Runde noch einmal,
   „Weiß ich“ blendet eine Frage aus. Modi: Karteikasten, Fehlerfragen, neue Fragen, der
-  Reihe nach.
+  Reihe nach. Auf Wunsch werden Fragen und Antworten gemischt. Bei gemischten Antworten
+  zeigt die Auflösung den Original-Buchstaben, damit sich die Diskussion zuordnen lässt.
 * **Bedienung** per Tastatur (A–F, Enter, K, J/N) und gut auf dem Handy.
 * **Mehrere Benutzer** mit Login, eigenem Lernstand und Admin-Rolle.
 * **Statistik** pro Prüfung und **Nachladen der Bilder** aus den Original-Seiten.

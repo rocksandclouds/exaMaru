@@ -182,3 +182,9 @@ class OriginCheckMiddleware(BaseHTTPMiddleware):
             elif source == "null":
                 return PlainTextResponse("Ungültige Herkunft der Anfrage", status_code=403)
         return await call_next(request)
+
+
+def opt_int(value: str | None) -> int | None:
+    """Optional integer from a query/form value; '' (e.g. "Alle Prüfungen") → None."""
+    value = (value or "").strip()
+    return int(value) if value.isdigit() else None

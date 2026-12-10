@@ -41,6 +41,8 @@
       <label>Fragen
         <input type="number" name="size" min="1" max="200" value="{{ settings.default_round_size }}" inputmode="numeric">
       </label>
+      <label class="check"><input type="checkbox" name="shuffle_questions" value="1" {% if shuffle_questions %}checked{% endif %}> Fragen mischen</label>
+      <label class="check"><input type="checkbox" name="shuffle_options" value="1" {% if shuffle_options %}checked{% endif %}> Antworten mischen</label>
       <button class="btn {{ '' if ov.active_round_id else 'btn-primary' }}" type="submit">Neue Runde</button>
     </form>
   </section>

@@ -189,3 +189,47 @@ def test_archived_questions_are_not_studied(setup):
     rnd = start_round(db, user.id, exam_id, "new", 20, SETTINGS)
     assert len(rnd.queue) == 3
     assert db.query(RoundAnswer).count() == 0
+
+
+def test_shuffle_questions_keeps_selection(setup):
+    import random
+
+    db, user, exam_id = setup
+    plain = start_round(db, user.id, exam_id, "sequential", 10, SETTINGS)
+    expected = [i["qid"] for i in plain.queue]
+    mixed = start_round(db, user.id, exam_id, "new", 10, SETTINGS, shuffle_questions=True,
+                        shuffle_options=True, rng=random.Random(1))
+    order = [i["qid"] for i in mixed.queue]
+    assert sorted(order) == sorted(expected) and order != sorted(order)
+    assert mixed.shuffle_questions and mixed.shuffle_options
+
+
+def test_option_order_is_reproducible_and_respects_references():
+    from examaru.study import option_order
+
+    letters = list("ABCDE")
+    a = option_order(letters, "1:0:5")
+    assert a == option_order(letters, "1:0:5") and sorted(a) == letters
+    assert any(option_order(letters, f"1:{i}:5") != letters for i in range(5))
+    for text in ("All of the above", "Both A and C", "Answer B is wrong", "none of these"):
+        assert option_order(letters, "x", ["foo", text]) == letters
+    assert option_order(letters, "1:0:5", ["Azure AD and B2C", "Use Option sets"]) == a
+
+
+def test_option_view_labels(setup):
+    from examaru.study import option_view
+
+    db, user, exam_id = setup
+    rnd = start_round(db, user.id, exam_id, "sequential", 1, SETTINGS, shuffle_options=True)
+    question = q(db, rnd)
+    question.options = {"A": "one", "B": "two", "C": "three", "D": "four"}
+    seen = set()
+    for pos in range(8):
+        rnd.position = pos
+        view = option_view(question, rnd)
+        assert [o["label"] for o in view] == list("ABCD")
+        assert {o["letter"]: o["text"] for o in view} == question.options
+        seen.add(tuple(o["letter"] for o in view))
+    assert len(seen) > 1
+    rnd.shuffle_options = False
+    assert [o["letter"] for o in option_view(question, rnd)] == list("ABCD")

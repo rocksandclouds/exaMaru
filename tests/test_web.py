@@ -255,3 +255,34 @@ def test_import_local_file_and_clear_cache(client, tmp_path, monkeypatch):
                     follow_redirects=True)
     assert "Scraper-Cache geleert" in r.text and not (dirs["cache"] / "a.html").exists()
     assert "Zwischengespeicherte" not in client.get("/admin/scrape").text
+
+
+def test_shuffled_round_shows_original_letters(client, db):
+    login(client)
+    upload(client)
+    exam_id = db.query(Question).first().exam_id
+    assert "Antworten mischen" in client.get("/").text
+    r = client.post("/study/start", data={"exam_id": exam_id, "mode": "sequential", "size": 3,
+                                          "shuffle_options": "1", "shuffle_questions": "1"},
+                    follow_redirects=False)
+    rid = int(r.headers["location"].rsplit("/", 1)[1])
+    rnd = db.get(StudyRound, rid)
+    assert rnd.shuffle_options and rnd.shuffle_questions
+    page = client.get(f"/study/{rid}").text
+    while "Antwort zeigen" in page:  # skip flashcards
+        client.post(f"/study/{rid}/known", data={"qid": _form_value(page, "qid")})
+        page = client.get(f"/study/{rid}").text
+    qid = _form_value(page, "qid")
+    question = db.get(Question, int(qid))
+    page = client.post(f"/study/{rid}/answer", data={"qid": qid, "opt": question.effective_answer[0]}).text
+    assert "Richtige Antwort" in page
+    if 'class="orig"' in page:  # order actually changed
+        assert "für die Diskussion" in page
+    assert 'checked' in client.get("/").text  # switches remembered
+
+
+def test_all_exams_filter_with_empty_value(client):
+    login(client)
+    for url in ("/admin/questions?exam=&f=all&q=", "/hidden?exam=", "/stats?exam=",
+                "/clarify?exam=&status=open"):
+        assert client.get(url).status_code == 200, url
