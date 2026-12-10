@@ -9,7 +9,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from examaru import __version__
 from examaru.config import get_settings
-from examaru.web import routes_admin, routes_auth, routes_study
+from examaru.web import routes_admin, routes_auth, routes_clarify, routes_study
 from examaru.web.common import (
     WEB_DIR,
     AdminRequired,
@@ -56,6 +56,7 @@ def create_app() -> FastAPI:
     app.include_router(routes_auth.router)
     app.include_router(routes_study.router)
     app.include_router(routes_admin.router)
+    app.include_router(routes_clarify.router)
     return app
 
 

@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # HTML cache of the examtopics-scraper (.examtopics_cache): pages are read from there
     scraper_cache_dir: Path | None = None
     image_fetch_timeout_seconds: float = 30.0
+    # Scraper: reuse cached discussion listing pages this long (hours, default 4 weeks).
+    # New questions published on ExamTopics after that are only found with a fresh listing.
+    scraper_list_cache_hours: float = 672
     image_fetch_user_agent: str = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"

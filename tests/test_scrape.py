@@ -112,3 +112,59 @@ def test_find_output_fallback(settings):
     (dirs["out"] / "SC-300 partial questions.json").write_text("[]")
     assert scrape.find_output({}, dirs, "sc-300").name == "SC-300 partial questions.json"
     assert json.loads(scrape.find_output({}, dirs, "sc-300").read_text()) == []
+
+
+def test_parse_exams_and_refresh_flag(settings):
+    assert scrape.parse_exams("SC-300, sc-300 SC-401;AZ-104") == ["SC-300", "SC-401", "AZ-104"]
+    with pytest.raises(scrape.ScrapeError):
+        scrape.parse_exams(" , ")
+    with pytest.raises(scrape.ScrapeError):
+        scrape.parse_exams("SC-300 ../x")
+    dirs = scrape.scraper_dirs(settings)
+    cmd = scrape.build_command("microsoft", "SC-300", dirs, list_cache_hours=672)
+    assert cmd[cmd.index("--list-cache-hours") + 1] == "672"
+    cmd = scrape.build_command("microsoft", "SC-300", dirs, list_cache_hours=672, refresh_listing=True)
+    assert cmd[cmd.index("--list-cache-hours") + 1] == "0"
+
+
+def test_cache_age_stats_and_clear(settings):
+    import hashlib
+
+    cache = scrape.scraper_dirs(settings)["cache"]
+    cache.mkdir(parents=True)
+    assert scrape.listing_cache_time("microsoft", settings) is None
+    url = "https://www.examtopics.com/discussions/microsoft/"
+    (cache / f"{hashlib.sha1(url.encode()).hexdigest()}.html").write_text("x" * 2000)
+    (cache / "other.html").write_text("y")
+    assert scrape.listing_cache_time("Microsoft", settings) is not None
+    assert scrape.cache_stats(settings) == {"cache_files": 2, "cache_mb": 1}
+    assert scrape.clear_cache(settings)["cache_files"] == 2
+    assert scrape.cache_stats(settings)["cache_files"] == 0
+
+
+def test_queue_runs_exams_one_after_another(db, engine, settings, monkeypatch):
+    calls = []
+
+    def fake_run(factory, provider, exam, progress, stop, refresh_listing, **kw):
+        calls.append((exam, refresh_listing))
+        progress.result, progress.running = "vollständig", False
+        return progress
+
+    monkeypatch.setattr(scrape, "run_scrape", fake_run)
+    job = scrape.ScrapeJob()
+    factory = lambda: Session(engine)  # noqa: E731
+    assert job.start(factory, "microsoft", "SC-300 SC-401", refresh_listing=True)
+    job.join(5)
+    assert calls == [("SC-300", True), ("SC-401", False)]
+    assert [r.exam for r in job.results] == ["SC-300", "SC-401"] and job.pending == []
+
+
+def test_output_files_and_path(settings):
+    out = scrape.scraper_dirs(settings)["out"]
+    out.mkdir(parents=True)
+    (out / "SC-300 questions.json").write_text("[]")
+    assert [f["name"] for f in scrape.output_files(settings)] == ["SC-300 questions.json"]
+    assert scrape.output_path("SC-300 questions.json", settings).is_file()
+    for bad in ("../x.json", "SC-300 questions.txt", "missing.json", ""):
+        with pytest.raises(scrape.ScrapeError):
+            scrape.output_path(bad, settings)

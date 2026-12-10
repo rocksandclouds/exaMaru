@@ -23,6 +23,24 @@
     <button class="btn btn-primary">Importieren</button>
   </form>
   <p class="small muted">Per CLI: <code>examaru import "SC-300 questions.json" [--partial]</code></p>
+  <h3>Dateien im Container</h3>
+  {% if local_files %}
+  <p class="small muted">Vom Scraper erzeugt (<code>{{ local_dir }}</code>). Dateien mit „partial“ im Namen werden als
+    partiell importiert (nichts wird archiviert).</p>
+  <table class="table compact">
+    <tbody>
+    {% for f in local_files %}
+    <tr><td>{{ f.name }}<br><span class="small muted">{{ f.modified|dt }} · {{ f.size_kb }} KB</span></td>
+      <td><form method="post" action="/admin/imports/local">
+        <input type="hidden" name="name" value="{{ f.name }}">
+        <button class="btn small">Importieren</button></form></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="small muted">Noch keine – der Reiter <a href="/admin/scrape">Scrapen</a> legt sie hier ab
+    (<code>{{ local_dir }}</code>).</p>
+  {% endif %}
 </section>
 <section class="card">
   <h2>Prüfungen</h2>

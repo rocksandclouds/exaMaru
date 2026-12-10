@@ -19,6 +19,9 @@
     {% if state and state.times_wrong %}<span class="tag">{{ state.times_wrong }}× falsch</span>{% endif %}
     {% if kind == 'multi' %}<span class="tag tag-info">Wähle {{ q.required_count }}</span>{% endif %}
     {% if kind == 'flashcard' %}<span class="tag tag-info">Lernkarte</span>{% endif %}
+    {% if answered or reveal %}
+    {% if q.answer_source == 'override' %}<span class="tag tag-override">korrigiert</span>{% elif disputed %}<span class="tag tag-warn">umstritten</span>{% endif %}
+    {% endif %}
   </div>
 
   <article class="card question">
@@ -30,11 +33,11 @@
     <form method="post" action="/study/{{ rnd.id }}/answer" id="answer-form" data-key="enter" data-require-choice="1">
       <input type="hidden" name="qid" value="{{ q.id }}">
       <div class="options" role="group" aria-label="Antwortoptionen">
-        {% for letter, text in q.display_options.items() %}
+        {% for o in options %}
         <label class="option">
-          <input type="{{ 'checkbox' if kind == 'multi' else 'radio' }}" name="opt" value="{{ letter }}" data-letter="{{ letter }}">
-          <span class="letter">{{ letter }}</span>
-          <span class="opt-text">{{ text }}</span>
+          <input type="{{ 'checkbox' if kind == 'multi' else 'radio' }}" name="opt" value="{{ o.letter }}" data-letter="{{ o.label }}">
+          <span class="letter">{{ o.label }}</span>
+          <span class="opt-text">{{ o.text }}</span>
         </label>
         {% endfor %}
       </div>
@@ -49,16 +52,16 @@
       {% if answer.correct %}✔ Richtig!{% else %}✘ Leider falsch.{% if upcoming_repeat %} Die Frage kommt in Kürze noch einmal.{% endif %}{% endif %}
     </div>
     <div class="options readonly">
-      {% for letter, text in q.display_options.items() %}
-      {% set is_sel = letter in selected %}{% set is_ok = letter in correct_letters %}
+      {% for o in options %}
+      {% set is_sel = o.letter in selected %}{% set is_ok = o.letter in correct_letters %}
       <div class="option {{ 'is-correct' if is_ok }} {{ 'is-selected' if is_sel }} {{ 'is-wrong' if is_sel and not is_ok }}">
-        <span class="letter">{{ letter }}</span>
-        <span class="opt-text">{{ text }}</span>
-        {% if is_sel %}<span class="mark small">{{ 'deine Wahl ✔' if is_ok else 'deine Wahl ✘' }}</span>{% elif is_ok %}<span class="mark small">richtig</span>{% endif %}
+        <span class="letter">{{ o.label }}</span>
+        <span class="opt-text">{{ o.text }}</span>
+        <span class="mark small">{% if is_sel %}{{ 'deine Wahl ✔' if is_ok else 'deine Wahl ✘' }}{% elif is_ok %}richtig{% endif %}{% if labels %}<span class="orig" title="Buchstabe im Original / in der Diskussion">Original {{ o.letter }}</span>{% endif %}</span>
       </div>
       {% endfor %}
     </div>
-    {{ answer_info(q, disputed, settings) }}
+    {{ answer_info(q, disputed, settings, labels) }}
     {{ images(answer_images) }}
     <form method="post" action="/study/{{ rnd.id }}/next" data-key="enter" class="actions sticky-actions">
       <input type="hidden" name="pos" value="{{ rnd.position }}">
@@ -71,8 +74,8 @@
     {# Flashcard: reveal, then self-assessment #}
     {% if q.options %}
     <div class="options readonly">
-      {% for letter, text in q.display_options.items() %}
-      <div class="option {{ 'is-correct' if reveal and letter in correct_letters }}"><span class="letter">{{ letter }}</span><span class="opt-text">{{ text }}</span></div>
+      {% for o in options %}
+      <div class="option {{ 'is-correct' if reveal and o.letter in correct_letters }}"><span class="letter">{{ o.label }}</span><span class="opt-text">{{ o.text }}</span>{% if reveal and labels %}<span class="mark small"><span class="orig">Original {{ o.letter }}</span></span>{% endif %}</div>
       {% endfor %}
     </div>
     {% endif %}
@@ -83,7 +86,7 @@
       <button class="btn" type="submit" form="known-form">Weiß ich <kbd>K</kbd></button>
     </form>
     {% else %}
-    {{ answer_info(q, disputed, settings) }}
+    {{ answer_info(q, disputed, settings, labels) }}
     {{ images(answer_images) }}
     {% if not answered %}
     <div class="actions sticky-actions">

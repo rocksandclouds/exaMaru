@@ -1,0 +1,13 @@
+<table class="table compact">
+  <tbody>
+  {% for r in finished %}
+  <tr>
+    <td><strong>{{ r.exam }}</strong><br><span class="small muted">{{ r.finished_at|dt if r.finished_at else "" }}</span></td>
+    <td class="small">Scraper: {{ r.result or "–" }}
+      {% if r.import_summary %}<br>Import: {{ r.import_summary }}{% if r.import_id %} · <a href="/admin/imports/{{ r.import_id }}">Bericht</a>{% endif %}{% endif %}
+      {% if r.data_summary %}<br>Daten nachladen: {{ r.data_summary }}{% endif %}
+      {% if r.error %}<br><span class="bad">{{ r.error }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>

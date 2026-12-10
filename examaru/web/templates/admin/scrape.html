@@ -14,12 +14,16 @@
     dann nichts archiviert) und lädt – auf Wunsch – Bilder und E-Mail-Adressen aus den bereits geladenen Seiten nach.</p>
   <p class="muted small">Die Suche läuft über <em>alle</em> Diskussionsseiten des Anbieters und dauert bei großen
     Anbietern lange (Microsoft: über 1 500 Seiten, ca. 2 Stunden), weil zwischen den Abrufen bewusst gewartet wird.
-    Seiten werden zwischengespeichert: ein erneuter Lauf (nach Abbruch oder für eine weitere Prüfung desselben
-    Anbieters innerhalb von 24 Stunden) geht deutlich schneller. Ein Neustart des Dienstes bricht den Lauf ab.</p>
+    Die Diskussionsseiten werden {{ "%g"|format(ttl_days) }} Tage zwischengespeichert
+    (<code>EXAMARU_SCRAPER_LIST_CACHE_HOURS</code>): weitere Prüfungen desselben Anbieters und ein erneuter Lauf nach
+    einem Abbruch gehen dann schnell. <strong>Neue Fragen</strong>, die ExamTopics seitdem veröffentlicht hat, findet
+    nur ein Lauf mit „Diskussionsseiten neu laden“. Mehrere Prüfungscodes (durch Komma oder Leerzeichen getrennt)
+    werden nacheinander abgearbeitet. Ein Neustart des Dienstes bricht den Lauf ab.</p>
   {% if job.running %}
   {% set st = p.status %}
   <div class="progress-box" data-autorefresh="5000">
-    <p><strong>Läuft</strong>: {{ p.provider }} / {{ p.exam }} – seit {{ p.started_at|dt }}</p>
+    <p><strong>Läuft</strong>: {{ p.provider }} / {{ p.exam }} – seit {{ p.started_at|dt }}
+      {% if job.queue|length > 1 %}<span class="small muted">· Prüfung {{ job.results|length + 1 }} von {{ job.queue|length }}{% if job.pending %} · danach: {{ job.pending|join(", ") }}{% endif %}</span>{% endif %}</p>
     {% if p.step == "scrape" %}
       <p class="small">{{ p.phase_text or "Start" }}
       {% if st.phase == "links" and st.pages_total %} · Seite {{ st.pages_done }} / {{ st.pages_total }} · {{ st.links or 0 }} Fragen gefunden{% endif %}
@@ -34,16 +38,15 @@
       <p class="small">Daten nachladen{% if d %}: {{ d.done }} / {{ d.total }} · mit Bildern {{ d.ok }} · Fehler {{ d.error }} · E-Mail-Adressen {{ d.emails }}{% endif %}</p>
       {% if d and d.total %}<div class="progress"><span style="width: {{ d.done / d.total * 100 }}%"></span></div>{% endif %}
     {% endif %}
-    <form method="post" action="/admin/scrape/stop"><button class="btn btn-bad small">Stoppen</button></form>
+    <form method="post" action="/admin/scrape/stop"><button class="btn btn-bad small">Stoppen{% if job.pending %} (ganze Warteschlange){% endif %}</button></form>
+    {% if job.results %}{% set finished = job.results %}{% include "admin/_scrape_results.html" %}{% endif %}
     {% if p.log %}<pre class="log">{{ p.log|join("\n") }}</pre>{% endif %}
   </div>
   {% else %}
-    {% if p.finished_at %}
+    {% if job.results %}
     <div class="progress-box">
-      <p><strong>Letzter Lauf</strong>: {{ p.provider }} / {{ p.exam }} – {{ p.finished_at|dt }} · Scraper: {{ p.result or "–" }}</p>
-      {% if p.import_summary %}<p class="small">Import: {{ p.import_summary }}{% if p.import_id %} · <a href="/admin/imports/{{ p.import_id }}">Bericht</a>{% endif %}</p>{% endif %}
-      {% if p.data_summary %}<p class="small">Daten nachladen: {{ p.data_summary }}</p>{% endif %}
-      {% if p.error %}<p class="small bad">{{ p.error }}</p>{% endif %}
+      <p><strong>Letzter Lauf</strong>{% if job.queue|length > job.results|length %} (gestoppt, nicht gestartet: {{ job.queue[job.results|length:]|join(", ") }}){% endif %}</p>
+      {% set finished = job.results %}{% include "admin/_scrape_results.html" %}
       {% if p.log %}<pre class="log">{{ p.log|join("\n") }}</pre>{% endif %}
     </div>
     {% endif %}
@@ -51,11 +54,12 @@
     <label>Anbieter
       <input name="provider" required placeholder="microsoft" list="providers" value="{{ p.provider }}" autocomplete="off">
     </label>
-    <label>Prüfungscode
-      <input name="exam" required placeholder="SC-300" list="exam-codes" autocomplete="off">
+    <label>Prüfungscode(s)
+      <input name="exam" required placeholder="SC-300, SC-401" list="exam-codes" autocomplete="off" size="28">
     </label>
     <label class="check"><input type="checkbox" name="fetch_data" value="1" checked> Bilder &amp; E-Mail-Adressen nachladen</label>
     <label class="check"><input type="checkbox" name="continue_incomplete" value="1" checked> auch bei unvollständiger Suche Fragen laden</label>
+    <label class="check"><input type="checkbox" name="refresh_listing" value="1"> Diskussionsseiten neu laden (neue Fragen finden, dauert lange)</label>
     <button class="btn btn-primary" {% if not available %}disabled{% endif %}>Starten</button>
   </form>
   <datalist id="providers">{% for v in exams|map(attribute="vendor")|select|unique %}<option value="{{ v }}">{% endfor %}
@@ -63,9 +67,22 @@
   <datalist id="exam-codes">{% for e in exams %}<option value="{{ e.code }}">{% endfor %}</datalist>
   <p class="small muted">Anbieter und Prüfungscode wie in der ExamTopics-URL
     (<code>…/exams/<strong>microsoft</strong>/<strong>sc-300</strong>/</code>).
-    Per CLI: <code>examaru scrape microsoft SC-300 [--no-data] [--no-import]</code></p>
+    Per CLI: <code>examaru scrape microsoft SC-300 SC-401 [--refresh-listing] [--no-data] [--no-import]</code></p>
   {% endif %}
-  <p class="small muted">Dateien: <code>{{ dirs.out }}</code> · Cache: <code>{{ dirs.cache }}</code> ·
+  {% if listings %}
+  <h3>Zwischengespeicherte Diskussionsseiten</h3>
+  <table class="table compact">
+    <thead><tr><th>Anbieter</th><th>geladen am</th><th class="num">Alter</th><th></th></tr></thead>
+    <tbody>
+    {% for l in listings %}
+    <tr><td>{{ l.provider }}</td><td>{{ l.stored|dt }}</td><td class="num">{{ "%.0f"|format(l.age_days) }} Tage</td>
+      <td class="small {{ 'muted' if not l.expired }}">{{ "abgelaufen – wird beim nächsten Lauf neu geladen" if l.expired else "wird wiederverwendet" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="small muted">Dateien: <code>{{ dirs.out }}</code> · Cache: <code>{{ dirs.cache }}</code>
+    ({{ cache.cache_files }} Seiten, {{ cache.cache_mb }} MB; leeren unter <a href="/admin/service">Service</a>) ·
     <a href="/admin/scrape/log" target="_blank">vollständiges Protokoll</a></p>
 </section>
 {% endblock %}

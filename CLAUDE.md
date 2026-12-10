@@ -86,7 +86,7 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
   Keine Zeile = „neu“.
 * `user_exam_progress` – (user_id, exam_id) PK, round_counter, seq_topic, seq_number
 * `study_rounds` – id, user_id, exam_id, mode, size, round_no, queue (JSONB: Liste von
-  `{qid, repeat}`), position, created_at, finished_at
+  `{qid, repeat}`), position, **shuffle_questions**, **shuffle_options**, created_at, finished_at
 * `round_answers` – id, round_id, question_id, user_id, selected, correct, is_repeat,
   answered_at (Statistik)
 
@@ -116,6 +116,13 @@ Community-Antwort. Diskussion/Votes ändern ihn nicht, ein geändertes Abstimmer
   Frage in der Runde. Eine `card_states`-Zeile mit `times_seen = 0` (nur ausgeblendet) gilt
   als neu.
 * Archivierte und ausgeblendete Fragen kommen nie dran.
+* Mischen (Schalter beim Rundenstart, vorbelegt aus der letzten Runde des Benutzers):
+  `shuffle_questions` mischt nur die Reihenfolge der ausgewählten Fragen (Auswahl bleibt).
+  `shuffle_options`: `study.option_view` liefert `{letter, label, text}`; `letter` = Original
+  (Formularwert, Bewertung, Diskussion), `label` = angezeigtes A, B, C … Reihenfolge
+  reproduzierbar über Seed `"<round>:<position>:<qid>"` (Neuladen stabil, Wiederholung neu).
+  Optionen mit Verweisen („All of the above“, „Both A and C“, „Option B“) bleiben in
+  Originalreihenfolge. Auflösung zeigt „Original X“ je Option und die Original-Buchstaben.
 
 ## Projektstruktur
 
@@ -132,13 +139,14 @@ examaru/
   auth.py        Passwort-Hashing, Benutzer
   stats.py       Statistiken
   scrape.py      Scraper-Lauf (Subprozess) → Import → Daten nachladen aus dem Scraper-Cache
+  clarify.py     Klären: Fragen ohne eindeutige Antwort (Listen, Zähler, nächste, save_override)
   service.py     Service: Prüfung / Bild-Daten / Lernfortschritt löschen (je *_counts + Aktion)
   cli.py         CLI `examaru …`
   web/
     app.py       App-Factory (Middleware, Router) – `examaru.web.app:app`
     common.py    Templates, render(), Abhängigkeiten (get_db, current_user, admin_user),
                  Origin-Check. Routen importieren NUR hieraus (sonst Zirkelimport!)
-    routes_*.py  auth / study (Lernen, Ausgeblendet, Statistik, Medien) / admin
+    routes_*.py  auth / study (Lernen, Ausgeblendet, Statistik, Medien) / clarify (/clarify) / admin
                  (Admin-Reiter: Fragen, Scrapen, Import, Daten nachladen, Benutzer, Service)
     templates/   Jinja2 (admin/ für Verwaltung), static/ (app.css, app.js)
 alembic/         Migrationen
@@ -185,7 +193,25 @@ tests/           pytest
   `ScraperCache(data/scraper/cache)` (`retry_errors=True`).
 * Web: Thread pro Prozess (`scrape.job`), wartet auf den Subprozess; gegenseitig gesperrt mit
   dem Daten-Nachladen und den Service-Löschaktionen. Dienst-Neustart bricht den Lauf ab.
+* Warteschlange: mehrere Prüfungscodes (`parse_exams`, max. 20) werden in `ScrapeJob._run`
+  nacheinander abgearbeitet (`queue`, `results`, `pending`); CLI `examaru scrape P E1 E2 …`.
+* Cache der Diskussionsseiten `EXAMARU_SCRAPER_LIST_CACHE_HOURS` (Default 672 = 4 Wochen) →
+  `--list-cache-hours`; „Diskussionsseiten neu laden“ (`refresh_listing`) → `--list-cache-hours 0`
+  (Fork: TTL 0 = neu laden und speichern), nur für die erste Prüfung der Warteschlange.
+  Alter = mtime der gecachten Seite 1 (`listing_cache_time`); leeren unter Service (`clear_cache`).
+* Import → „Dateien im Container“ (`output_files`, POST `/admin/imports/local`, nur Dateinamen
+  aus `data/scraper/out`).
 * Fork-Version ändern: Commit-Hash in `pyproject.toml` (Extra `scraper`) anpassen.
+
+## Klären (`examaru/clarify.py`, `/clarify`, nur Admins)
+
+* Unklar = aktiv und (`community_consensus < EXAMARU_DISPUTED_THRESHOLD` oder keine
+  Community-Antwort bei vorhandenen Optionen). Lernkarten ohne Optionen (Hotspot) nicht.
+* Status: `open` (unklar, ohne Override), `done` (unklar, mit Override, nicht `needs_review`),
+  `review` (Override + `needs_review`). Reihenfolge Prüfung/Topic/Nummer, `next_id` mit Umlauf.
+* Festlegen = normaler `AnswerOverride` (`clarify.save_override`, auch von Admin → Fragen
+  genutzt), Anzeige dann „korrigiert“ statt „umstritten“ (Lernansicht, Listen).
+* Query-Parameter `exam=` darf leer sein → `common.opt_int` (gilt für alle Prüfungsfilter).
 
 ## Service (Verwaltung → Service, `examaru/service.py`)
 
@@ -197,6 +223,7 @@ tests/           pytest
   bzw. Benutzernamens (`ALLE` für alle Bilder) → POST `/admin/service/run`. Löschen per
   Core-`DELETE` über die `ON DELETE CASCADE`-Fremdschlüssel; nicht mehr referenzierte
   Mediendateien werden entfernt (`cleanup_media`). Gesperrt, solange das Nachladen läuft.
+* Zusätzlich „Scraper-Cache leeren“ (Bestätigungswort `CACHE`, gesperrt während eines Scrapes).
 
 ## Konventionen
 
@@ -249,3 +276,4 @@ cp .env.example .env   # anpassen
 10. [x] Bilder nachladen
 11. [x] Deployment: install/update/backup, systemd, Community-Script-Entwurf, Doku
 12. [x] Scraper-Fork integriert (Reiter Scrapen, `examaru scrape`, Camoufox im Installer)
+13. [x] Fragen/Antworten mischen, Bereich „Klären“

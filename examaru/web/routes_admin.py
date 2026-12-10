@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session, selectinload
 from examaru.auth import UserError, create_user, set_password
 from examaru.config import get_settings
 from examaru.importer import ImportFailed, import_questions
-from examaru.models import AnswerOverride, Exam, Import, Question, User, utcnow
+from examaru.models import Exam, Import, Question, User, utcnow
 from examaru.parsing import exam_code_from_filename, looks_partial
-from examaru.web.common import admin_user, flash, get_db, redirect, render
+from examaru.web.common import admin_user, flash, get_db, opt_int, redirect, render
 
 router = APIRouter(prefix="/admin")
 PAGE_SIZE = 50
@@ -29,7 +29,34 @@ def imports_list(request: Request, user: User = Depends(admin_user), db: Session
         .order_by(Import.started_at.desc()).limit(100)
     ).all()
     exams = db.scalars(select(Exam).order_by(Exam.code)).all()
-    return render(request, "admin/imports.html", {"imports": imports, "exams": exams})
+    from examaru.scrape import output_files, scraper_dirs
+
+    return render(request, "admin/imports.html", {"imports": imports, "exams": exams,
+                                                  "local_files": output_files(),
+                                                  "local_dir": scraper_dirs()["out"]})
+
+
+@router.post("/imports/local")
+def imports_local(request: Request, name: str = Form(""), partial: str = Form("auto"),
+                  user: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Import a file the scraper wrote into the container (data/scraper/out)."""
+    from examaru.scrape import ScrapeError, output_path
+
+    try:
+        path = output_path(name)
+    except ScrapeError as exc:
+        flash(request, str(exc), "error")
+        return redirect("/admin/imports")
+    is_partial = {"yes": True, "no": False}.get(partial)
+    try:
+        imp = import_questions(db, path.read_bytes(), filename=path.name, is_partial=is_partial,
+                               user_id=user.id, source="web")
+        db.commit()
+    except ImportFailed as exc:
+        db.rollback()
+        flash(request, f"Import fehlgeschlagen: {exc}", "error")
+        return redirect("/admin/imports")
+    return redirect(f"/admin/imports/{imp.id}")
 
 
 @router.post("/imports")
@@ -94,7 +121,7 @@ FILTERS = {
 @router.get("/questions")
 def questions_list(
     request: Request,
-    exam: int | None = None,
+    exam: str = "",
     f: str = "all",
     q: str = "",
     page: int = 1,
@@ -102,6 +129,7 @@ def questions_list(
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
+    exam = opt_int(exam)
     stmt = select(Question).options(selectinload(Question.override), selectinload(Question.exam))
     if exam:
         stmt = stmt.where(Question.exam_id == exam)
@@ -167,26 +195,17 @@ def question_detail(qid: int, request: Request, back: str = "", user: User = Dep
 @router.post("/questions/{qid}/override")
 async def question_override(qid: int, request: Request, user: User = Depends(admin_user),
                             db: Session = Depends(get_db)):
+    from examaru.clarify import save_override
+
     form = await request.form()
     question = _get_question(db, qid)
-    valid = set(question.options or {})
-    letters = "".join(sorted({str(v).upper() for v in form.getlist("opt")} & valid))
-    answer_text = str(form.get("answer_text") or "").strip()
-    note = str(form.get("note") or "").strip()
     back = str(form.get("back") or "")
-    if not letters and not answer_text:
-        flash(request, "Bitte Antwortbuchstaben wählen oder einen Antworttext eingeben.", "error")
+    try:
+        save_override(question, "".join(str(v) for v in form.getlist("opt")),
+                      str(form.get("answer_text") or ""), str(form.get("note") or ""), user.id)
+    except ValueError as exc:
+        flash(request, str(exc), "error")
         return redirect(f"/admin/questions/{qid}?back={back}")
-    now = utcnow()
-    if question.override is None:
-        question.override = AnswerOverride(created_at=now)
-    question.override.answer = letters or None
-    question.override.answer_text = answer_text or None
-    question.override.note = note or None
-    question.override.user_id = user.id
-    question.override.updated_at = now
-    question.needs_review = False
-    question.review_reason = None
     db.commit()
     flash(request, "Korrektur gespeichert.", "success")
     return redirect(f"/admin/questions/{qid}?back={back}")
@@ -368,16 +387,28 @@ def scrape_page(request: Request, user: User = Depends(admin_user), db: Session 
     from examaru import scrape
 
     exams = db.scalars(select(Exam).order_by(Exam.code)).all()
+    settings = get_settings()
+    providers = sorted({e.vendor.lower() for e in exams if e.vendor}
+                       | ({scrape.job.progress.provider.lower()} if scrape.job.progress.provider else set()))
+    ttl_hours = settings.scraper_list_cache_hours
+    listings = []
+    for name in providers:
+        stored = scrape.listing_cache_time(name, settings)
+        if stored is not None:
+            age_hours = (utcnow() - stored).total_seconds() / 3600
+            listings.append({"provider": name, "stored": stored, "age_days": age_hours / 24,
+                             "expired": age_hours >= ttl_hours})
     return render(request, "admin/scrape.html", {
         "job": scrape.job, "p": scrape.job.progress, "exams": exams,
-        "available": scrape.scraper_available(), "dirs": scrape.scraper_dirs(),
+        "available": scrape.scraper_available(), "dirs": scrape.scraper_dirs(settings),
+        "listings": listings, "ttl_days": ttl_hours / 24, "cache": scrape.cache_stats(settings),
     })
 
 
 @router.post("/scrape/start")
 def scrape_start(request: Request, provider: str = Form(""), exam: str = Form(""),
                  fetch_data: str = Form(""), continue_incomplete: str = Form(""),
-                 user: User = Depends(admin_user)):
+                 refresh_listing: str = Form(""), user: User = Depends(admin_user)):
     from examaru import scrape
     from examaru.db import get_sessionmaker
     from examaru.images import job as images_job
@@ -391,11 +422,14 @@ def scrape_start(request: Request, provider: str = Form(""), exam: str = Form(""
     try:
         started = scrape.job.start(get_sessionmaker(), provider, exam,
                                    continue_incomplete=bool(continue_incomplete),
-                                   fetch_data=bool(fetch_data), user_id=user.id)
+                                   fetch_data=bool(fetch_data),
+                                   refresh_listing=bool(refresh_listing), user_id=user.id)
     except scrape.ScrapeError as exc:
         flash(request, str(exc), "error")
         return redirect("/admin/scrape")
-    flash(request, "Scraper gestartet." if started else "Es läuft bereits ein Scraper-Lauf.",
+    count = len(scrape.job.queue)
+    msg = ("Scraper gestartet." if count == 1 else f"Scraper gestartet ({count} Prüfungen nacheinander).")
+    flash(request, msg if started else "Es läuft bereits ein Scraper-Lauf.",
           "info" if started else "error")
     return redirect("/admin/scrape")
 
@@ -426,6 +460,7 @@ SERVICE_ACTIONS = {
     "exam": "Prüfung löschen",
     "images": "Bild-Daten löschen",
     "progress": "Lernfortschritt löschen",
+    "cache": "Scraper-Cache leeren",
 }
 COUNT_LABELS = {
     "questions": "Fragen",
@@ -438,6 +473,8 @@ COUNT_LABELS = {
     "answers": "gespeicherte Antworten (Statistik)",
     "imports": "Importberichte",
     "files": "Bilddateien entfernt",
+    "cache_files": "gespeicherte ExamTopics-Seiten",
+    "cache_mb": "MB",
 }
 
 
@@ -449,6 +486,8 @@ def _service_target(db: Session, action: str, exam_id: int | None, user_id: int 
     if exam_id and exam is None:
         raise HTTPException(404)
     target = db.get(User, user_id) if user_id else None
+    if action == "cache":
+        return None, None, "CACHE", "der Scraper-Cache (gespeicherte Diskussions- und Fragen-Seiten)"
     if action == "exam":
         if exam is None:
             raise HTTPException(400, "Prüfung fehlt")
@@ -465,6 +504,10 @@ def _service_target(db: Session, action: str, exam_id: int | None, user_id: int 
 def _service_counts(db: Session, action: str, exam: Exam | None, target: User | None) -> dict[str, int]:
     from examaru import service
 
+    if action == "cache":
+        from examaru.scrape import cache_stats
+
+        return cache_stats()
     if action == "exam":
         return service.exam_counts(db, exam.id)
     if action == "images":
@@ -472,21 +515,20 @@ def _service_counts(db: Session, action: str, exam: Exam | None, target: User | 
     return service.progress_counts(db, target.id, exam.id if exam else None)
 
 
-def _opt_int(value: str | None) -> int | None:
-    return int(value) if value and value.strip().isdigit() else None
-
-
 @router.get("/service")
 def service_page(request: Request, user: User = Depends(admin_user), db: Session = Depends(get_db)):
     exams = db.scalars(select(Exam).order_by(Exam.code)).all()
     users = db.scalars(select(User).order_by(User.username)).all()
-    return render(request, "admin/service.html", {"exams": exams, "users": users})
+    from examaru.scrape import cache_stats
+
+    return render(request, "admin/service.html", {"exams": exams, "users": users,
+                                                  "cache": cache_stats()})
 
 
 @router.get("/service/confirm")
 def service_confirm(request: Request, action: str, exam_id: str = "", user_id: str = "",
                     user: User = Depends(admin_user), db: Session = Depends(get_db)):
-    exam, target, word, description = _service_target(db, action, _opt_int(exam_id), _opt_int(user_id))
+    exam, target, word, description = _service_target(db, action, opt_int(exam_id), opt_int(user_id))
     counts = _service_counts(db, action, exam, target)
     return render(request, "admin/service_confirm.html", {
         "action": action, "title": SERVICE_ACTIONS[action], "description": description,
@@ -501,7 +543,7 @@ def service_run(request: Request, action: str = Form(...), exam_id: str = Form("
     from examaru import service
     from examaru.images import job
 
-    exam, target, word, description = _service_target(db, action, _opt_int(exam_id), _opt_int(user_id))
+    exam, target, word, description = _service_target(db, action, opt_int(exam_id), opt_int(user_id))
     back = f"/admin/service/confirm?action={action}&exam_id={exam_id}&user_id={user_id}"
     if confirm.strip().lower() != word.lower():
         flash(request, f"Bestätigung stimmt nicht – bitte „{word}“ eingeben. Nichts wurde gelöscht.",
@@ -509,10 +551,20 @@ def service_run(request: Request, action: str = Form(...), exam_id: str = Form("
         return redirect(back)
     from examaru.scrape import job as scrape_job
 
+    if action == "cache" and scrape_job.running:
+        flash(request, "Der Scraper läuft gerade – bitte erst stoppen. Nichts wurde gelöscht.", "error")
+        return redirect(back)
     if action in ("exam", "images") and (job.running or scrape_job.running):
         flash(request, "Das Daten-Nachladen läuft gerade – bitte erst stoppen. Nichts wurde gelöscht.",
               "error")
         return redirect(back)
+    if action == "cache":
+        from examaru.scrape import clear_cache
+
+        counts = clear_cache()
+        flash(request, f"Scraper-Cache geleert ({counts['cache_files']} Seiten, {counts['cache_mb']} MB).",
+              "success")
+        return redirect("/admin/service")
     if action == "exam":
         counts = service.delete_exam(db, exam.id)
     elif action == "images":

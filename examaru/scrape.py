@@ -10,6 +10,7 @@ run (after an abort or for a further exam of the same provider) reuses them.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -20,7 +21,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, TextIO
 
@@ -37,6 +38,8 @@ EXIT_TEXT = {
     EXIT_NOTHING: "nichts gefunden",
 }
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+MAX_QUEUE = 20
+LISTING_URL = "https://www.examtopics.com/discussions/{provider}/"
 
 
 class ScrapeError(Exception):
@@ -60,14 +63,93 @@ def check_name(value: str, what: str) -> str:
     return value
 
 
+def parse_exams(value: str) -> list[str]:
+    """Exam codes separated by commas, semicolons or whitespace (duplicates removed)."""
+    seen: dict[str, str] = {}
+    for part in re.split(r"[\s,;]+", value or ""):
+        if part:
+            seen.setdefault(part.lower(), check_name(part, "Prüfung"))
+    if not seen:
+        raise ScrapeError("Bitte mindestens einen Prüfungscode angeben.")
+    if len(seen) > MAX_QUEUE:
+        raise ScrapeError(f"Höchstens {MAX_QUEUE} Prüfungen auf einmal.")
+    return list(seen.values())
+
+
 def build_command(provider: str, exam: str, dirs: dict[str, Path],
-                  continue_incomplete: bool = True) -> list[str]:
+                  continue_incomplete: bool = True, list_cache_hours: float | None = None,
+                  refresh_listing: bool = False) -> list[str]:
     cmd = [sys.executable, "-m", "examtopics.cli", "--provider", provider, "--exam", exam,
            "--output-dir", str(dirs["out"]), "--cache-dir", str(dirs["cache"]),
            "--status-file", str(dirs["status"])]
+    if refresh_listing:
+        cmd += ["--list-cache-hours", "0"]  # 0 = reload (and store) all listing pages
+    elif list_cache_hours is not None:
+        cmd += ["--list-cache-hours", f"{list_cache_hours:g}"]
     if continue_incomplete:
         cmd.append("--continue-incomplete")
     return cmd
+
+
+def output_files(settings: Settings | None = None) -> list[dict]:
+    """Question files the scraper wrote into the container, newest first."""
+    out = scraper_dirs(settings)["out"]
+    files = []
+    if out.is_dir():
+        for path in out.glob("*.json"):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            files.append({"name": path.name, "size_kb": (st.st_size + 1023) // 1024,
+                          "modified": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)})
+    return sorted(files, key=lambda f: f["modified"], reverse=True)
+
+
+def output_path(name: str, settings: Settings | None = None) -> Path:
+    """Resolve a file name from the output directory (no paths, only existing .json)."""
+    out = scraper_dirs(settings)["out"]
+    if not name or name != Path(name).name or not name.endswith(".json"):
+        raise ScrapeError("Ungültiger Dateiname")
+    path = out / name
+    if not path.is_file():
+        raise ScrapeError(f"Datei nicht gefunden: {name}")
+    return path
+
+
+# ------------------------------------------------------------------- page cache
+
+
+def listing_cache_time(provider: str, settings: Settings | None = None) -> datetime | None:
+    """When page 1 of the provider's discussion listing was stored (≈ last full scan)."""
+    url = LISTING_URL.format(provider=provider.strip().lower())
+    path = scraper_dirs(settings)["cache"] / f"{hashlib.sha1(url.encode()).hexdigest()}.html"
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+    except OSError:
+        return None
+
+
+def cache_stats(settings: Settings | None = None) -> dict[str, int]:
+    files = size = 0
+    cache = scraper_dirs(settings)["cache"]
+    if cache.is_dir():
+        for path in cache.glob("*.html"):
+            try:
+                size += path.stat().st_size
+                files += 1
+            except OSError:
+                pass
+    return {"cache_files": files, "cache_mb": (size + 1024 * 1024 - 1) // (1024 * 1024)}
+
+
+def clear_cache(settings: Settings | None = None) -> dict[str, int]:
+    stats = cache_stats(settings)
+    cache = scraper_dirs(settings)["cache"]
+    if cache.is_dir():
+        for path in cache.glob("*.html"):
+            path.unlink(missing_ok=True)
+    return stats
 
 
 def read_status(path: Path) -> dict:
@@ -127,6 +209,7 @@ def run_scrape(
     exam: str,
     *,
     continue_incomplete: bool = True,
+    refresh_listing: bool = False,
     do_import: bool = True,
     fetch_data: bool = True,
     user_id: int | None = None,
@@ -159,7 +242,8 @@ def run_scrape(
     try:
         if command is None and not scraper_available():
             raise ScrapeError("Scraper nicht installiert (Paket examtopics-scraper fehlt)")
-        cmd = command or build_command(provider, exam, dirs, continue_incomplete)
+        cmd = command or build_command(provider, exam, dirs, continue_incomplete,
+                                       settings.scraper_list_cache_hours, refresh_listing)
         env = dict(os.environ, PYTHONUNBUFFERED="1", TQDM_DISABLE="1", PYTHONIOENCODING="utf-8")
         with open(dirs["log"], "w", encoding="utf-8") as log:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -251,45 +335,67 @@ def _fetch_data(session_factory, exam_id: int, dirs, settings, progress, stop) -
 
 
 class ScrapeJob:
-    """One scrape at a time inside the web process (thread waits for the subprocess)."""
+    """Scrape a queue of exams one after another inside the web process.
+
+    A thread waits for each scraper subprocess. Only the first exam reloads the listing
+    when ``refresh_listing`` is set: the following ones find the fresh pages in the cache.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self.progress = ScrapeProgress()
+        self.queue: list[str] = []
+        self.results: list[ScrapeProgress] = []
 
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self, session_factory: Callable[[], Session], provider: str, exam: str, *,
-              continue_incomplete: bool = True, fetch_data: bool = True,
+    @property
+    def pending(self) -> list[str]:
+        """Exams of the queue not started yet."""
+        return self.queue[len(self.results) + (1 if self.running else 0):]
+
+    def start(self, session_factory: Callable[[], Session], provider: str,
+              exams: str | list[str], *, continue_incomplete: bool = True,
+              fetch_data: bool = True, refresh_listing: bool = False,
               user_id: int | None = None, **kwargs) -> bool:
         provider = check_name(provider, "Anbieter")
-        exam = check_name(exam, "Prüfung")
+        exams = parse_exams(exams) if isinstance(exams, str) else [check_name(e, "Prüfung") for e in exams]
         with self._lock:
             if self.running:
                 return False
             self._stop.clear()
-            self.progress = ScrapeProgress(provider=provider, exam=exam, running=True,
+            self.queue, self.results = exams, []
+            self.progress = ScrapeProgress(provider=provider, exam=exams[0], running=True,
                                            started_at=utcnow(), step="scrape")
             self._thread = threading.Thread(
                 target=self._run, name="examaru-scrape", daemon=True,
-                args=(session_factory, provider, exam),
+                args=(session_factory, provider, exams),
                 kwargs=dict(continue_incomplete=continue_incomplete, fetch_data=fetch_data,
-                            user_id=user_id, **kwargs),
+                            refresh_listing=refresh_listing, user_id=user_id, **kwargs),
             )
             self._thread.start()
             return True
 
-    def _run(self, session_factory, provider, exam, **kwargs) -> None:
-        try:
-            run_scrape(session_factory, provider, exam, progress=self.progress, stop=self._stop,
-                       **kwargs)
-        except Exception as exc:  # pragma: no cover - shown in the UI
-            self.progress.error = f"Abbruch: {exc}"
-            self.progress.running = False
+    def _run(self, session_factory, provider, exams, refresh_listing=False, **kwargs) -> None:
+        for index, exam in enumerate(exams):
+            if self._stop.is_set():
+                break
+            if index:
+                self.progress = ScrapeProgress(provider=provider, exam=exam, running=True,
+                                               started_at=utcnow(), step="scrape")
+            try:
+                run_scrape(session_factory, provider, exam, progress=self.progress,
+                           stop=self._stop, refresh_listing=refresh_listing and index == 0,
+                           **kwargs)
+            except Exception as exc:  # shown in the UI
+                self.progress.error = f"Abbruch: {exc}"
+                self.progress.running = False
+                self.progress.finished_at = utcnow()
+            self.results.append(self.progress)
 
     def stop(self) -> None:
         self._stop.set()
@@ -302,23 +408,38 @@ class ScrapeJob:
 job = ScrapeJob()
 
 
-def scrape_cli(provider: str, exam: str, continue_incomplete: bool, do_import: bool,
-               fetch_data: bool) -> int:
+def scrape_cli(provider: str, exams: list[str], continue_incomplete: bool, do_import: bool,
+               fetch_data: bool, refresh_listing: bool = False) -> int:
     from examaru.db import get_sessionmaker
 
     try:
-        p = run_scrape(get_sessionmaker(), provider, exam, continue_incomplete=continue_incomplete,
-                       do_import=do_import, fetch_data=fetch_data, echo=sys.stdout)
+        exams = parse_exams(" ".join(exams))
     except ScrapeError as exc:
         print(exc, file=sys.stderr)
         return 1
-    print()
-    print(f"Scraper: {p.result}")
-    if p.import_summary:
-        print(f"Import: {p.import_summary}")
-    if p.data_summary:
-        print(f"Daten nachladen: {p.data_summary}")
-    if p.error:
-        print(f"Fehler: {p.error}", file=sys.stderr)
-        return 1
-    return EXIT_PARTIAL if p.exit_code == EXIT_PARTIAL else (0 if p.exit_code == EXIT_OK else 1)
+    status = 0
+    for index, exam in enumerate(exams):
+        if len(exams) > 1:
+            print(f"\n=== {exam} ({index + 1}/{len(exams)}) ===")
+        try:
+            p = run_scrape(get_sessionmaker(), provider, exam,
+                           continue_incomplete=continue_incomplete,
+                           refresh_listing=refresh_listing and index == 0,
+                           do_import=do_import, fetch_data=fetch_data, echo=sys.stdout)
+        except ScrapeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print()
+        print(f"{exam} – Scraper: {p.result}")
+        if p.import_summary:
+            print(f"Import: {p.import_summary}")
+        if p.data_summary:
+            print(f"Daten nachladen: {p.data_summary}")
+        if p.error:
+            print(f"Fehler: {p.error}", file=sys.stderr)
+            status = 1
+        elif p.exit_code == EXIT_PARTIAL and status == 0:
+            status = EXIT_PARTIAL
+        elif p.exit_code not in (EXIT_OK, EXIT_PARTIAL):
+            status = 1
+    return status

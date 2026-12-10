@@ -229,3 +229,60 @@ def test_scrape_page_and_validation(client, monkeypatch):
     assert client.get("/admin/scrape/log").status_code == 200
     login(client, "learner", "learnpass1")
     assert client.get("/admin/scrape", follow_redirects=False).status_code in (303, 403)
+
+
+def test_import_local_file_and_clear_cache(client, tmp_path, monkeypatch):
+    from examaru import scrape
+    from examaru.config import Settings
+
+    settings = Settings(data_dir=tmp_path)
+    monkeypatch.setattr(scrape, "get_settings", lambda: settings)
+    dirs = scrape.scraper_dirs(settings)
+    dirs["out"].mkdir(parents=True)
+    dirs["cache"].mkdir(parents=True)
+    (dirs["out"] / "SC-300 questions.json").write_bytes(FIXTURE.read_bytes())
+    (dirs["cache"] / "a.html").write_text("x")
+    login(client)
+    assert "SC-300 questions.json" in client.get("/admin/imports").text
+    r = client.post("/admin/imports/local", data={"name": "SC-300 questions.json"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/admin/imports/")
+    r = client.post("/admin/imports/local", data={"name": "../etc.json"}, follow_redirects=True)
+    assert "Ungültiger Dateiname" in r.text
+    assert "1 Seiten" in client.get("/admin/service").text
+    assert "CACHE" in client.get("/admin/service/confirm?action=cache").text
+    r = client.post("/admin/service/run", data={"action": "cache", "confirm": "cache"},
+                    follow_redirects=True)
+    assert "Scraper-Cache geleert" in r.text and not (dirs["cache"] / "a.html").exists()
+    assert "Zwischengespeicherte" not in client.get("/admin/scrape").text
+
+
+def test_shuffled_round_shows_original_letters(client, db):
+    login(client)
+    upload(client)
+    exam_id = db.query(Question).first().exam_id
+    assert "Antworten mischen" in client.get("/").text
+    r = client.post("/study/start", data={"exam_id": exam_id, "mode": "sequential", "size": 3,
+                                          "shuffle_options": "1", "shuffle_questions": "1"},
+                    follow_redirects=False)
+    rid = int(r.headers["location"].rsplit("/", 1)[1])
+    rnd = db.get(StudyRound, rid)
+    assert rnd.shuffle_options and rnd.shuffle_questions
+    page = client.get(f"/study/{rid}").text
+    while "Antwort zeigen" in page:  # skip flashcards
+        client.post(f"/study/{rid}/known", data={"qid": _form_value(page, "qid")})
+        page = client.get(f"/study/{rid}").text
+    qid = _form_value(page, "qid")
+    question = db.get(Question, int(qid))
+    page = client.post(f"/study/{rid}/answer", data={"qid": qid, "opt": question.effective_answer[0]}).text
+    assert "Richtige Antwort" in page
+    if 'class="orig"' in page:  # order actually changed
+        assert "für die Diskussion" in page
+    assert 'checked' in client.get("/").text  # switches remembered
+
+
+def test_all_exams_filter_with_empty_value(client):
+    login(client)
+    for url in ("/admin/questions?exam=&f=all&q=", "/hidden?exam=", "/stats?exam=",
+                "/clarify?exam=&status=open"):
+        assert client.get(url).status_code == 200, url

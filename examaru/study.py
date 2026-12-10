@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import select, update
@@ -29,6 +31,37 @@ class AnswerOutcome:
     correct: bool | None
     selected: str
     repeat_queued: bool
+
+
+# Options that refer to other options by position or letter must keep their order.
+_ORDER_BOUND_RE = re.compile(
+    r"(?i:\b(?:all|none|both|neither) of (?:the )?(?:above|below|these|them|options|answers)\b)"
+    r"|(?i:\b(?:answers?|options?|choices?)) [A-H]\b"
+    r"|\b[A-H] (?:and|or|&) [A-H]\b"
+)
+
+
+def option_order(letters: list[str], seed: str, texts: list[str] | None = None) -> list[str]:
+    """Random but reproducible order of option letters (same seed → same order)."""
+    letters = list(letters)
+    if texts and any(_ORDER_BOUND_RE.search(t or "") for t in texts):
+        return letters
+    random.Random(seed).shuffle(letters)
+    return letters
+
+
+def option_view(question: Question, rnd: StudyRound | None) -> list[dict]:
+    """Options as shown: ``letter`` (original, used for grading and the discussion),
+    ``label`` (shown) and ``text``. With shuffled options the labels are A, B, C … in the
+    new order; the seed includes the position so a repeat shows a new order."""
+    options = question.display_options or {}
+    letters = list(options)
+    if rnd is not None and rnd.shuffle_options and len(letters) > 1:
+        order = option_order(letters, f"{rnd.id}:{rnd.position}:{question.id}",
+                             list(options.values()))
+        return [{"letter": orig, "label": chr(ord("A") + i), "text": options[orig]}
+                for i, orig in enumerate(order)]
+    return [{"letter": letter, "label": letter, "text": text} for letter, text in options.items()]
 
 
 def load_cards(session: Session, user_id: int, exam_id: int) -> list[leitner.CardInfo]:
@@ -84,6 +117,9 @@ def start_round(
     mode: str,
     size: int | None = None,
     settings: Settings | None = None,
+    shuffle_questions: bool = False,
+    shuffle_options: bool = False,
+    rng: random.Random | None = None,
 ) -> StudyRound:
     settings = settings or get_settings()
     if mode not in leitner.MODES:
@@ -124,9 +160,14 @@ def start_round(
 
     if not qids:
         raise StudyError("Für diesen Modus gibt es aktuell keine Fragen.")
+    if shuffle_questions:
+        # Selection stays the same (e.g. due cards first), only the order changes.
+        qids = list(qids)
+        (rng or random.Random()).shuffle(qids)
     progress.round_counter = round_no
     rnd = StudyRound(user_id=user_id, exam_id=exam_id, mode=mode, size=size, round_no=round_no,
-                     queue=leitner.make_queue(qids), position=0)
+                     queue=leitner.make_queue(qids), position=0,
+                     shuffle_questions=shuffle_questions, shuffle_options=shuffle_options)
     session.add(rnd)
     session.flush()
     return rnd
