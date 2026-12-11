@@ -30,7 +30,10 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 DUMP="$BACKUP_DIR/examaru-db-$STAMP.dump"
 runuser -u postgres -- pg_dump -Fc "$DB_NAME" >"$DUMP.tmp"
 mv "$DUMP.tmp" "$DUMP"
-echo "Datenbank gesichert: $DUMP ($(du -h "$DUMP" | cut -f1))"
+# Real file sizes: du shows allocated blocks, which on ZFS (compressed, not yet synced)
+# can be a few hundred bytes right after writing.
+size() { numfmt --to=iec --suffix=B "$1"; }
+echo "Datenbank gesichert: $DUMP ($(size "$(stat -c %s "$DUMP")"))"
 
 # Images never change (file name = content hash): mirror them incrementally into
 # $BACKUP_DIR/media instead of packing everything again on every run.
@@ -40,7 +43,7 @@ if [[ -d "$DATA_DIR/media" ]]; then
   before="$(find "$MIRROR" -maxdepth 1 -type f | wc -l)"
   cp -a -u "$DATA_DIR/media/." "$MIRROR/"
   after="$(find "$MIRROR" -maxdepth 1 -type f | wc -l)"
-  echo "Bilder gesichert:    $MIRROR ($((after - before)) neu, $after insgesamt, $(du -sh "$MIRROR" | cut -f1))"
+  echo "Bilder gesichert:    $MIRROR ($((after - before)) neu, $after insgesamt, $(size "$(du -sb "$MIRROR" | cut -f1)"))"
 fi
 
 # Retention: delete backups older than KEEP_DAYS days (KEEP_DAYS=0 keeps everything).
