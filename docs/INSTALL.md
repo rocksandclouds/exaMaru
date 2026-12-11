@@ -344,7 +344,8 @@ systemd-Units aktualisieren → Neustart.
 
 * Der Timer `examaru-backup.timer` sichert täglich:
   * die Datenbank per `pg_dump -Fc` nach `/var/backups/examaru/examaru-db-<zeit>.dump`
-  * die Bilder als `examaru-media-<zeit>.tar.gz`
+  * die Bilder inkrementell nach `/var/backups/examaru/media` (nur neue Dateien; in der App
+    gelöschte Bilder liegen noch `EXAMARU_BACKUP_KEEP_DAYS` Tage in `media-removed`)
 * Aufbewahrung: `EXAMARU_BACKUP_KEEP_DAYS` (Standard **5** Tage, `0` = alles behalten).
   Zielordner: `EXAMARU_BACKUP_DIR`.
 * Sofort sichern: `systemctl start examaru-backup.service` oder
@@ -352,7 +353,7 @@ systemd-Units aktualisieren → Neustart.
 * Zurückspielen:
 
   ```bash
-  bash /opt/examaru/deploy/restore.sh /var/backups/examaru/examaru-db-….dump [/var/backups/examaru/examaru-media-….tar.gz]
+  bash /opt/examaru/deploy/restore.sh /var/backups/examaru/examaru-db-….dump [/var/backups/examaru/media]
   ```
 
 Sicherst du den Container zusätzlich mit vzdump oder PBS, reicht die kurze Aufbewahrung.

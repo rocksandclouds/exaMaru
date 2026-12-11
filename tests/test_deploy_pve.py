@@ -185,7 +185,7 @@ def test_update_from_host(env):
     assert r.returncode == 0, r.stdout + r.stderr
     log = (tmp / "log").read_text()
     assert "backup.sh" in log
-    assert "EXAMARU_SKIP_FETCH=1 bash /opt/examaru/deploy/update.sh" in log
+    assert "EXAMARU_SKIP_FETCH=1 EXAMARU_SKIP_BACKUP=1 bash /opt/examaru/deploy/update.sh" in log
 
 
 def test_update_inside_container_keeps_env_and_data(env):

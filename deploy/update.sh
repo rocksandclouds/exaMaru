@@ -3,6 +3,7 @@
 #   bash /opt/examaru/deploy/update.sh            # newest commit of the current branch
 #   EXAMARU_REF=v0.2.0 bash /opt/examaru/deploy/update.sh
 #   EXAMARU_SKIP_FETCH=1 …   code was already replaced (deploy/pve/examaru-lxc.sh update)
+#   EXAMARU_SKIP_BACKUP=1 …  backup was already taken (deploy/pve/examaru-lxc.sh update)
 set -Eeuo pipefail
 # pct exec passes the host locale (often not installed in the container) and cwd /root,
 # which sudo -u postgres cannot enter: use C.UTF-8 and / to avoid warnings.
@@ -15,8 +16,12 @@ info() { echo -e "\e[1;34m[exaMaru]\e[0m $*"; }
 trap 'echo -e "\e[1;31m[FEHLER]\e[0m Abbruch in Zeile $LINENO: $BASH_COMMAND" >&2' ERR
 [[ $EUID -eq 0 ]] || { echo "Bitte als root ausführen." >&2; exit 1; }
 
-info "Backup vor dem Update …"
-bash "$APP_DIR/deploy/backup.sh"
+if [[ "${EXAMARU_SKIP_BACKUP:-0}" == "1" ]]; then
+  info "Backup wurde bereits erstellt"
+else
+  info "Backup vor dem Update …"
+  bash "$APP_DIR/deploy/backup.sh"
+fi
 
 if [[ "$SKIP_FETCH" == "1" ]]; then
   info "Verwende bereits eingespielten Code ($(cat "$APP_DIR/.examaru-version" 2>/dev/null || echo unbekannt))"

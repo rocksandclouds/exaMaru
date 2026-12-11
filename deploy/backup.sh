@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# exaMaru – backup of the database (pg_dump -Fc) and the image directory.
+# exaMaru – backup of the database (pg_dump -Fc) and the image directory (incremental mirror).
 # Settings from /opt/examaru/.env: EXAMARU_BACKUP_DIR (default /var/backups/examaru),
 # EXAMARU_BACKUP_KEEP_DAYS (default 5), EXAMARU_DATA_DIR.
 set -Eeuo pipefail
@@ -32,14 +32,32 @@ runuser -u postgres -- pg_dump -Fc "$DB_NAME" >"$DUMP.tmp"
 mv "$DUMP.tmp" "$DUMP"
 echo "Datenbank gesichert: $DUMP ($(du -h "$DUMP" | cut -f1))"
 
-if [[ -d "$DATA_DIR/media" ]] && [[ -n "$(ls -A "$DATA_DIR/media" 2>/dev/null)" ]]; then
-  MEDIA="$BACKUP_DIR/examaru-media-$STAMP.tar.gz"
-  tar -czf "$MEDIA" -C "$DATA_DIR" media
-  echo "Bilder gesichert:    $MEDIA ($(du -h "$MEDIA" | cut -f1))"
+# Images never change (file name = content hash): mirror them incrementally into
+# $BACKUP_DIR/media instead of packing everything again on every run.
+if [[ -d "$DATA_DIR/media" ]]; then
+  MIRROR="$BACKUP_DIR/media"
+  mkdir -p "$MIRROR"
+  before="$(find "$MIRROR" -maxdepth 1 -type f | wc -l)"
+  cp -a -u "$DATA_DIR/media/." "$MIRROR/"
+  after="$(find "$MIRROR" -maxdepth 1 -type f | wc -l)"
+  echo "Bilder gesichert:    $MIRROR ($((after - before)) neu, $after insgesamt, $(du -sh "$MIRROR" | cut -f1))"
 fi
 
 # Retention: delete backups older than KEEP_DAYS days (KEEP_DAYS=0 keeps everything).
+# Includes the old full image archives (examaru-media-*.tar.gz) of earlier versions.
 if [[ "$KEEP_DAYS" -gt 0 ]]; then
   find "$BACKUP_DIR" -maxdepth 1 -type f -name 'examaru-*' -mtime "+$((KEEP_DAYS - 1))" -print -delete |
     sed 's/^/Gelöscht (älter als '"$KEEP_DAYS"' Tage): /'
+  # Images deleted in the app (e.g. Service → Bild-Daten löschen) move to media-removed
+  # and stay there for KEEP_DAYS, so older database dumps can still be restored completely.
+  if [[ -d "$BACKUP_DIR/media" && -d "$DATA_DIR/media" ]]; then
+    mkdir -p "$BACKUP_DIR/media-removed"
+    find "$BACKUP_DIR/media" -maxdepth 1 -type f -print0 |
+      while IFS= read -r -d '' f; do
+        if [[ ! -e "$DATA_DIR/media/${f##*/}" ]]; then
+          mv -f -- "$f" "$BACKUP_DIR/media-removed/" && touch -- "$BACKUP_DIR/media-removed/${f##*/}"
+        fi
+      done
+    find "$BACKUP_DIR/media-removed" -maxdepth 1 -type f -mtime "+$((KEEP_DAYS - 1))" -delete
+  fi
 fi

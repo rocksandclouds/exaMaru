@@ -27,7 +27,7 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 | Bilder | Nachladen per CLI/Admin aus der Original-URL, Ablage in `EXAMARU_DATA_DIR/media` | Scraper liefert nur Text |
 | Scraper | Fork [rocksandclouds/examtopics-scraper](https://github.com/rocksandclouds/examtopics-scraper) als Extra `.[scraper]` (Tarball, auf Commit gepinnt, kein Auto-Update), läuft als Subprozess `python -m examtopics.cli`; Camoufox via `deploy/scraper-browser.sh` (`XDG_CACHE_HOME=data/.cache`) | Nutzerwunsch: Scrapen direkt im Container |
 | Drag & Drop | Reihenfolge-Fragen einmal unter Klären einrichten (Items im Override), OCR per `tesseract-ocr` (apt) | ExamTopics liefert die Aktionen nur als Bild |
-| Backup | `pg_dump -Fc` per systemd-Timer, Aufbewahrung `EXAMARU_BACKUP_KEEP_DAYS` (Default 5) | Nutzer sichert zusätzlich per PVE |
+| Backup | `pg_dump -Fc` per systemd-Timer, Aufbewahrung `EXAMARU_BACKUP_KEEP_DAYS` (Default 5); Bilder inkrementell gespiegelt (`backup/media`, gelöschte in `media-removed`), Update sichert nur einmal (`EXAMARU_SKIP_BACKUP=1`) | Nutzer sichert zusätzlich per PVE |
 
 ## Datenaufbereitung (`examaru/parsing.py`)
 
