@@ -392,3 +392,13 @@ def test_drag_drop_suggestions_merged_and_applied(client, db):
     page = client.get(f"/clarify/{q.id}/ordering?status=dd_open&use=d1").text
     assert spec(page).startswith("1 | Configure a security profile")
     assert "use=d0" in page
+
+
+def test_static_assets_versioned_by_content(client):
+    from examaru.web.common import templates
+
+    login(client)
+    page = client.get("/").text
+    v = templates.env.globals["asset_version"]
+    assert f"/static/app.css?v={v}" in page and f"/static/app.js?v={v}" in page
+    assert v != templates.env.globals["version"]

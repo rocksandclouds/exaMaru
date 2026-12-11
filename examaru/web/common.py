@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterator
 from datetime import datetime
@@ -103,6 +104,21 @@ templates.env.filters["dt"] = _fmt_dt
 templates.env.filters["pct"] = _fmt_pct
 templates.env.filters["qtext"] = format_question_text
 templates.env.globals["version"] = __version__
+
+
+def _asset_version() -> str:
+    """Hash of the static files: changes with every update, so browsers (and proxies)
+    never keep an old app.css/app.js (the package version rarely changes)."""
+    digest = hashlib.sha1(__version__.encode())
+    static = Path(__file__).parent / "static"
+    for path in sorted(static.glob("*")):
+        if path.is_file():
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:10]
+
+
+templates.env.globals["asset_version"] = _asset_version()
 templates.env.globals["MODES"] = MODES
 
 
