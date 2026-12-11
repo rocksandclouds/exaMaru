@@ -26,6 +26,7 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 | Karteikasten | **rundenbasiert**, 5 Fächer, Intervalle in Runden `1,2,4,8,16` (ENV), Rundengröße 20 | Wunsch Nutzer |
 | Bilder | Nachladen per CLI/Admin aus der Original-URL, Ablage in `EXAMARU_DATA_DIR/media` | Scraper liefert nur Text |
 | Scraper | Fork [rocksandclouds/examtopics-scraper](https://github.com/rocksandclouds/examtopics-scraper) als Extra `.[scraper]` (Tarball, auf Commit gepinnt, kein Auto-Update), läuft als Subprozess `python -m examtopics.cli`; Camoufox via `deploy/scraper-browser.sh` (`XDG_CACHE_HOME=data/.cache`) | Nutzerwunsch: Scrapen direkt im Container |
+| Drag & Drop | Reihenfolge-Fragen einmal unter Klären einrichten (Items im Override), OCR per `tesseract-ocr` (apt) | ExamTopics liefert die Aktionen nur als Bild |
 | Backup | `pg_dump -Fc` per systemd-Timer, Aufbewahrung `EXAMARU_BACKUP_KEEP_DAYS` (Default 5) | Nutzer sichert zusätzlich per PVE |
 
 ## Datenaufbereitung (`examaru/parsing.py`)
@@ -55,7 +56,8 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
     dann `most_voted`, dann Buchstabe aus `community_answer`.
   * Gleichstand: alphabetisch erste Menge, Konsens entsprechend niedrig.
 * Fragetyp `kind`: `single`, `multi`, `flashcard` (keine Optionen **oder** keine Antwort
-  ermittelbar → Selbstbewertung).
+  ermittelbar → Selbstbewertung). `effective_kind` zusätzlich `ordering`, sobald ein Override
+  `items` + `answer` hat (Drag & Drop, siehe unten).
 * Prüfungscode: aus `question_no` (`Exam SC-300 topic 1 question 7 discussion`), sonst
   URL (`…-exam-sc-300-topic-…`), sonst Dateiname. Partielle Dateien: kein festes
   Namensformat → Häkchen/`--partial`; Vorbelegung, wenn der Dateiname „partial“ enthält.
@@ -76,7 +78,9 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
   entschlüsselte Cloudflare-Adressen für `[email protected]`; NULL = noch nicht versucht,
   `[]` = nichts passendes; Import setzt bei Text-/Optionsänderung auf NULL)
 * `answer_overrides` – question_id (PK), answer (Buchstaben) **oder** answer_text
-  (Lernkarten), note, user_id, created_at, updated_at. **Wird vom Import nie geschrieben.**
+  (Lernkarten), **items** (JSONB `{"A": "Aktion"}`, nur Drag & Drop; dann ist `answer` die
+  Reihenfolge, z. B. `CAD`, übrige Items = Ablenker), note, user_id, created_at, updated_at.
+  **Wird vom Import nie geschrieben.** Eine normale Korrektur (`save_override`) löscht `items`.
 * `question_images` – id, question_id, role (`question`/`answer`), position, source_url,
   file_name, content_type
 * `imports` – id, exam_id, filename, is_partial, user_id, started_at, counts
@@ -87,8 +91,9 @@ Karteikasten-Prinzip (Leitner). Fragen stammen aus dem Scraper
 * `user_exam_progress` – (user_id, exam_id) PK, round_counter, seq_topic, seq_number
 * `study_rounds` – id, user_id, exam_id, mode, size, round_no, queue (JSONB: Liste von
   `{qid, repeat}`), position, **shuffle_questions**, **shuffle_options**, created_at, finished_at
-* `round_answers` – id, round_id, question_id, user_id, selected, correct, is_repeat,
-  answered_at (Statistik)
+* `round_answers` – id, round_id, question_id, user_id, selected (bei Drag & Drop die
+  Reihenfolge), correct, is_repeat, **typed** (eingetippte Antwort bei Lernkarten), answered_at
+  (Statistik)
 
 **Content-Hash** = SHA-256 über normalisierten Fragetext + Optionen + ermittelte
 Community-Antwort. Diskussion/Votes ändern ihn nicht, ein geändertes Abstimmergebnis
@@ -139,7 +144,9 @@ examaru/
   auth.py        Passwort-Hashing, Benutzer
   stats.py       Statistiken
   scrape.py      Scraper-Lauf (Subprozess) → Import → Daten nachladen aus dem Scraper-Cache
-  clarify.py     Klären: Fragen ohne eindeutige Antwort (Listen, Zähler, nächste, save_override)
+  clarify.py     Klären: Fragen ohne eindeutige Antwort (Listen, Zähler, nächste, save_override,
+                 Drag & Drop: save_ordering, ordering_prefill)
+  ordering.py    Drag & Drop (rein): Erkennung, Einrichtungsformat, Diskussions-Reihenfolgen, OCR
   service.py     Service: Prüfung / Bild-Daten / Lernfortschritt löschen (je *_counts + Aktion)
   cli.py         CLI `examaru …`
   web/
@@ -213,6 +220,29 @@ tests/           pytest
   genutzt), Anzeige dann „korrigiert“ statt „umstritten“ (Lernansicht, Listen).
 * Query-Parameter `exam=` darf leer sein → `common.opt_int` (gilt für alle Prüfungsfilter).
 
+## Drag & Drop / Lernkarten-Eingabe (`examaru/ordering.py`)
+
+* Lernkarten: Textfeld `mine` im „Antwort zeigen“-Formular (GET), wird neben der Lösung gezeigt
+  und über versteckte Felder bei Gewusst/Nicht gewusst in `round_answers.typed` gespeichert.
+  `Strg+Enter` im Feld = Antwort zeigen.
+* Erkennung `is_candidate`: `DRAG DROP` + `in sequence`/`correct order`/`arrange them in`/
+  `in which order` (SQL-Gegenstück `clarify.ordering_candidate_condition`). Zuordnungsfragen
+  („to the correct targets“) werden nicht unterstützt.
+* Klären-Reiter `dd_open` (erkannt, nicht eingerichtet) / `dd_done` (eingerichtet),
+  Seite `/clarify/{qid}/ordering`. Format: `N | Text` = Schritt N, `- | Text`/nur Text = Ablenker
+  (`parse_spec`/`format_spec`, Buchstaben in Zeilenreihenfolge, max. 16 Schritte).
+* Vorbelegung (`clarify.ordering_prefill`): OCR der Fragebilder (linke Spalte), Reihenfolge aus
+  der Diskussion (`discussion_sequences`: `1. 2. 3.`, `1)`, `1-`, `Step 1:`, Pfeile; ähnliche
+  zusammengefasst, Punkte = Kommentare + Upvotes), sonst OCR des Lösungsbilds (rechte Spalte).
+  Zuordnung Schritt → Aktion per `difflib` (`best_match`). `?use=d<N>`/`?use=img` übernimmt
+  einen anderen Vorschlag, `?ocr=1` erzwingt OCR auch bei gespeicherter Einrichtung.
+* OCR: `tesseract <bild> stdout --psm 6 tsv` (Subprozess, fehlt es → leer), `parse_tsv`:
+  Spaltengrenze = Überschrift „Answer Area“, sonst Bildmitte; eigene Zeilengruppierung, neue
+  Aktion bei vertikaler Lücke ≥ 0,8 Zeilenhöhe (Kleinbuchstabe am Zeilenanfang = Fortsetzung).
+* Lernen (`kind == "ordering"`): `study.ordering_view` mischt die Aktionen immer (Seed wie bei
+  den Optionen), `app.js` (`setupOrdering`): Antippen/Klicken, HTML5-Drag-&-Drop, ↑/↓, Tasten
+  1–9, Rücktaste; schreibt versteckte `opt`-Felder in Reihenfolge. Bewertung: exakte Reihenfolge.
+
 ## Service (Verwaltung → Service, `examaru/service.py`)
 
 * Prüfung löschen (inkl. Fragen, Korrekturen, Bilder, Importberichte, Lernstände aller
@@ -246,6 +276,9 @@ tests/           pytest
   (keine PVE-Umgebung in der Cloud-Sitzung); `examaru-lxc.sh` wird in
   `tests/test_deploy_pve.py` gegen Stub-Befehle (`pct`, `pveam`, …) getestet,
   `install.sh` nur per shellcheck (Backup-Skript lokal getestet).
+* OCR nur gegen ein nachgebautes Abbild (`tests/fixtures/dd_exhibit.png`) getestet; echte
+  ExamTopics-Abbildungen sind teils klein/unscharf. „Mehrere richtige Reihenfolgen“ wird nicht
+  unterstützt (eine Reihenfolge pro Frage).
 * Bild-Nachlader gegen echte ExamTopics-Seiten nicht getestet (Host in der Sitzung gesperrt);
   Selektoren stammen aus dem Scraper-Quellcode, Tests nutzen nachgebautes HTML.
 * GitHub-Releases/Versionierung einführen, sobald Community-Scripts angestrebt werden.
@@ -277,3 +310,4 @@ cp .env.example .env   # anpassen
 11. [x] Deployment: install/update/backup, systemd, Community-Script-Entwurf, Doku
 12. [x] Scraper-Fork integriert (Reiter Scrapen, `examaru scrape`, Camoufox im Installer)
 13. [x] Fragen/Antworten mischen, Bereich „Klären“
+14. [x] Lernkarten-Eingabefeld, Drag & Drop (Reihenfolge) mit Einrichtung + OCR

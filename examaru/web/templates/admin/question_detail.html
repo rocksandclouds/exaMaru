@@ -33,6 +33,13 @@
 <div class="grid-2">
   <section class="card">
     <h2>Wirksame Antwort</h2>
+    {% if q.ordering_items %}
+    <p class="answer-line">Richtige Reihenfolge:</p>
+    <ol>{% for c in q.effective_answer %}<li>{{ q.ordering_items.get(c, '?') }}</li>{% endfor %}</ol>
+    {% set extra = q.ordering_items|dictsort|rejectattr('0', 'in', q.effective_answer)|list %}
+    {% if extra %}<p class="small muted">Ablenker: {% for k, t in extra %}{{ t }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+    {% endif %}
+    {% if q.effective_kind == 'ordering' or is_dd_candidate %}<p class="small"><a class="btn small" href="/clarify/{{ q.id }}/ordering">{{ 'Drag & Drop bearbeiten' if q.ordering_items else 'Als Drag & Drop einrichten' }}</a></p>{% endif %}
     {{ answer_info(q, disputed, settings) }}
     {{ images(q.images|selectattr('role', 'equalto', 'answer')|list) }}
     <h3>Community-Daten</h3>

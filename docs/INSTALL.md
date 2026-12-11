@@ -219,6 +219,23 @@ exaMaru die Original-Seiten und speichert die Abbildungen unter `/opt/examaru/da
 * Die Bilder erscheinen an der Stelle der Platzhalter im Fragetext. Lösungsbilder, z. B. bei
   Hotspot-Fragen, erscheinen erst nach „Antwort zeigen“.
 
+### Drag & Drop einrichten (Texterkennung)
+
+Reihenfolge-Fragen („DRAG DROP … Which three actions should you perform in sequence?“) zeigen
+die Aktionen nur in der Abbildung. Unter **Klären → Drag & Drop** werden sie einmal
+eingerichtet: Eine Zeile pro Aktion, `1 | Text` für Schritt 1 usw., `- | Text` für Ablenker.
+Vorbelegt wird aus
+
+* der Abbildung per Texterkennung (`tesseract-ocr`, installiert der Installer bzw. das
+  Update; die Abbildung muss vorher unter **Daten nachladen** geladen sein),
+* nummerierten Reihenfolgen in der Diskussion (`1. … 2. … 3. …`, `a → b → c`), die beste nach
+  Kommentaren und Upvotes, weitere als Vorschläge zum Übernehmen,
+* dem Lösungsbild von ExamTopics (rechte Spalte), falls keine Diskussion passt.
+
+Die Texterkennung ist nicht perfekt – Aktionen kurz gegen die Abbildung prüfen. Danach
+erscheinen die Fragen beim Lernen mit Ziehen/Antippen (Tasten 1–9, Rücktaste) und werden
+automatisch bewertet. Zuordnungsfragen („drag … to the correct targets“) bleiben Lernkarten.
+
 ### Platzhalter `[sampleXML/xmlfile-15_4.png]`
 
 Bei älteren Fragen bindet ExamTopics die Abbildung nicht mehr ein, sondern zeigt nur diesen

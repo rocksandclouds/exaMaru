@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_macros.html" import discussion_block, images %}
+{% block title %}Drag & Drop · {{ q.exam.code }} {{ q.sort_label }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/clarify?{{ params }}">← {{ statuses[status] }}</a>{% if index %} · {{ index }} von {{ total }}{% endif %}</p>
+<h1>{{ q.exam.code }} · {{ q.sort_label }} · Drag &amp; Drop</h1>
+<div class="tags small">
+  {% if q.ordering_items %}<span class="tag tag-override">eingerichtet</span>{% else %}<span class="tag tag-info">noch nicht eingerichtet</span>{% endif %}
+  {% if prefill.steps %}<span class="tag">{{ prefill.steps }} Schritte laut Frage</span>{% endif %}
+  {% if not candidate %}<span class="tag tag-warn">nicht als Reihenfolge-Frage erkannt</span>{% endif %}
+  {% if q.needs_review %}<span class="tag tag-warn">zu prüfen: {{ q.review_reason }}</span>{% endif %}
+  <a class="small" href="{{ q.url }}" target="_blank" rel="noopener noreferrer">Original-Diskussion ↗</a>
+</div>
+
+<article class="card question">
+  <div class="q-text">{{ q.display_text|qtext(question_images) }}</div>
+</article>
+
+<form method="post" action="/clarify/{{ q.id }}/ordering" class="card stack">
+  <input type="hidden" name="exam" value="{{ exam_id or '' }}">
+  <input type="hidden" name="status" value="{{ status }}">
+  <h2>Aktionen und Reihenfolge</h2>
+  <p class="small muted">Eine Aktion pro Zeile. <code>1 | Text</code> = Schritt 1 der richtigen Reihenfolge,
+    <code>- | Text</code> (oder nur der Text) = Ablenker, der nicht gebraucht wird. Alle Aktionen der Abbildung eintragen,
+    auch die Ablenker – beim Lernen werden sie gemischt angeboten.</p>
+  <p class="small">
+    {% if prefill.source == 'saved' %}Vorbelegt: gespeicherte Einrichtung.
+    {% elif prefill.source == 'discussion' %}Vorbelegt: Reihenfolge aus der Diskussion{% if prefill.ocr_items %}, Aktionen per Texterkennung aus der Abbildung{% endif %}.
+    {% elif prefill.source == 'solution image' %}Vorbelegt: Reihenfolge aus dem Lösungsbild (Texterkennung).
+    {% elif prefill.source == 'ocr' %}Vorbelegt: Aktionen per Texterkennung – Reihenfolge bitte eintragen.
+    {% else %}Keine Vorschläge gefunden – bitte die Aktionen aus der Abbildung abtippen.{% endif %}
+    {% if not prefill.ocr_available %}<span class="muted">Texterkennung nicht verfügbar (<code>tesseract-ocr</code> fehlt).</span>
+    {% elif not question_images %}<span class="muted">Keine Abbildung geladen (Verwaltung → Daten nachladen).</span>
+    {% elif not prefill.ocr_ran %}<a href="?{{ params }}&ocr=1">Abbildung erneut per Texterkennung einlesen</a>{% endif %}
+  </p>
+  <label>Aktionen
+    <textarea name="spec" rows="{{ [prefill.text.count('\n') + 3, 6]|max }}" class="mono" spellcheck="false">{{ prefill.text }}</textarea>
+  </label>
+  {% if prefill.sequences or prefill.ocr_answer %}
+  <div class="small">
+    <strong>Vorschläge für die Reihenfolge</strong> (übernehmen ersetzt die Positionen, ungesicherte Änderungen gehen verloren):
+    <ul class="dd-suggestions">
+      {% for s in prefill.sequences[:5] %}
+      <li><a href="?{{ params }}&use=d{{ loop.index0 }}">übernehmen</a> · Diskussion, {{ s.comments }} Kommentar{{ 'e' if s.comments != 1 }}, Punkte {{ s.score }}:
+        <ol>{% for step in s.steps %}<li>{{ step }}</li>{% endfor %}</ol></li>
+      {% endfor %}
+      {% if prefill.ocr_answer %}
+      <li><a href="?{{ params }}&use=img">übernehmen</a> · Lösungsbild (ExamTopics):
+        <ol>{% for step in prefill.ocr_answer %}<li>{{ step }}</li>{% endfor %}</ol></li>
+      {% endif %}
+    </ul>
+  </div>
+  {% endif %}
+  {{ images(answer_images) }}
+  <label>Notiz / Begründung, Quelle (optional)
+    <textarea name="note" rows="2">{{ q.override.note if q.override and q.override.note else '' }}</textarea>
+  </label>
+  <div class="actions">
+    <button class="btn btn-primary" name="action" value="save">Speichern &amp; weiter</button>
+    <button class="btn" name="action" value="skip" formnovalidate>Überspringen</button>
+    {% if q.override %}<button class="btn btn-bad small" name="action" value="reset" onclick="return confirm('Einrichtung entfernen? Die Frage ist danach wieder eine Lernkarte.')">Einrichtung entfernen</button>{% endif %}
+  </div>
+  {% if q.override %}<p class="small muted">Gespeichert am {{ q.override.updated_at|dt }}{% if q.override.user %} von {{ q.override.user.username }}{% endif %}.</p>{% endif %}
+</form>
+{{ discussion_block(discussion, open=True) }}
+{% endblock %}

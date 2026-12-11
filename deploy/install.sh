@@ -57,7 +57,9 @@ cd /
 info "Installiere Systempakete …"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq postgresql python3 python3-venv python3-dev git curl ca-certificates sudo >/dev/null
+# tesseract-ocr: reads drag & drop exhibits (Klären → Drag & Drop), optional for the app.
+apt-get install -y -qq postgresql python3 python3-venv python3-dev git curl ca-certificates sudo \
+  tesseract-ocr >/dev/null
 systemctl enable -q --now postgresql
 ok "Systempakete installiert"
 

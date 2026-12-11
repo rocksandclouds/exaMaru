@@ -144,11 +144,22 @@ class Question(Base):
 
     @property
     def effective_kind(self) -> str:
-        """A correction can turn a flashcard with options into a gradeable question."""
+        """A correction can turn a flashcard with options into a gradeable question,
+        or a drag & drop flashcard into an ordering question."""
+        if self.ordering_items:
+            return "ordering"
         answer = self.effective_answer
         if not self.options or not answer:
             return "flashcard"
         return "multi" if len(answer) > 1 or (self.choose_count or 1) > 1 else "single"
+
+    @property
+    def ordering_items(self) -> dict[str, str] | None:
+        """Items of a set-up ordering question (None otherwise)."""
+        o = self.override
+        if o is not None and o.items and o.answer:
+            return o.items
+        return None
 
     @property
     def required_count(self) -> int:
@@ -177,6 +188,9 @@ class AnswerOverride(Base):
     answer: Mapped[str | None] = mapped_column(String(16))
     # … or a free-text answer for flashcards (hotspot, drag & drop).
     answer_text: Mapped[str | None] = mapped_column(Text)
+    # Ordering (drag & drop) questions: item letter -> text; ``answer`` then holds the
+    # correct sequence of letters (order matters, e.g. "BDE"), other items are distractors.
+    items: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -292,6 +306,8 @@ class RoundAnswer(Base):
     question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer)
     selected: Mapped[str | None] = mapped_column(String(16))
+    # Flashcards: what the user typed before revealing the answer.
+    typed: Mapped[str | None] = mapped_column(Text)
     correct: Mapped[bool | None] = mapped_column(Boolean)  # None = skipped / "Weiß ich"
     action: Mapped[str] = mapped_column(String(16), default="answer")  # answer|self|known
     is_repeat: Mapped[bool] = mapped_column(Boolean, default=False)

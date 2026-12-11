@@ -8,16 +8,33 @@ no answer could be determined although it has options. Setting an answer overrid
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from sqlalchemy import Select, String, and_, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from examaru import ordering
 from examaru.models import AnswerOverride, Exam, Question, utcnow
 
 STATUSES = {
     "open": "Offen",
     "done": "Geklärt",
     "review": "Erneut prüfen",
+    "dd_open": "Drag & Drop",
+    "dd_done": "Drag & Drop eingerichtet",
 }
+ORDERING_STATUSES = ("dd_open", "dd_done")
+
+
+def ordering_candidate_condition():
+    """SQL counterpart of ``ordering.is_candidate``."""
+    return and_(Question.text.ilike(ordering.SQL_DRAG_DROP),
+                or_(*(Question.text.ilike(p) for p in ordering.SQL_SEQUENCE)))
+
+
+def _has_ordering():
+    return Question.override.has(and_(AnswerOverride.items.is_not(None),
+                                      AnswerOverride.answer.is_not(None)))
 
 
 def unclear_condition(threshold: float):
@@ -30,6 +47,10 @@ def unclear_condition(threshold: float):
 
 def _status_condition(status: str, threshold: float):
     has_override = Question.override.has()
+    if status == "dd_open":
+        return and_(ordering_candidate_condition(), ~_has_ordering())
+    if status == "dd_done":
+        return _has_ordering()
     if status == "review":
         return and_(Question.needs_review.is_(True), has_override)
     if status == "done":
@@ -130,8 +151,71 @@ def save_override(question: Question, letters: str, answer_text: str, note: str,
         question.override = AnswerOverride(created_at=now)
     question.override.answer = letters or None
     question.override.answer_text = answer_text.strip() or None
+    question.override.items = None  # a normal correction replaces a drag & drop set-up
     question.override.note = note.strip() or None
     question.override.user_id = user_id
     question.override.updated_at = now
     question.needs_review = False
     question.review_reason = None
+
+
+# ------------------------------------------------------------------ drag & drop set-up
+
+
+def save_ordering(question: Question, spec_text: str, note: str, user_id: int | None) -> None:
+    """Set up an ordering question from the set-up text (see ``ordering.parse_spec``)."""
+    spec = ordering.parse_spec(spec_text)
+    now = utcnow()
+    if question.override is None:
+        question.override = AnswerOverride(created_at=now)
+    question.override.items = spec.items
+    question.override.answer = spec.answer
+    question.override.answer_text = None
+    question.override.note = note.strip() or None
+    question.override.user_id = user_id
+    question.override.updated_at = now
+    question.needs_review = False
+    question.review_reason = None
+
+
+def image_paths(question: Question, media_dir: Path, role: str) -> list[Path]:
+    imgs = sorted((i for i in question.images if i.role == role), key=lambda i: i.position)
+    return [media_dir / i.file_name for i in imgs]
+
+
+def ordering_prefill(question: Question, media_dir: Path, run_ocr: bool = True,
+                     use: str | None = None) -> dict:
+    """Suggestions for the set-up form: OCR items of the exhibit (left column), the
+    sequence of the solution image (right column), sequences from the discussion.
+
+    ``use`` picks the order for the prefill: ``"d<N>"`` = discussion sequence N,
+    ``"img"`` = solution image; default: saved set-up, else best discussion sequence,
+    else solution image."""
+    sequences = ordering.discussion_sequences(question.discussion)
+    ocr_available = ordering.tesseract_available()
+    ocr_items: list[str] = []
+    ocr_answer: list[str] = []
+    if run_ocr and ocr_available:
+        ocr_items = ordering.ocr_items(image_paths(question, media_dir, "question"))
+        ocr_answer = ordering.ocr_items(image_paths(question, media_dir, "answer"), side="right")
+    saved = question.ordering_items
+    lines = list(saved.values()) if saved else ocr_items
+    chosen: list[str] | None = None
+    source = ""
+    if use and use.startswith("d") and use[1:].isdigit() and int(use[1:]) < len(sequences):
+        chosen, source = sequences[int(use[1:])]["steps"], "discussion"
+    elif use == "img" and ocr_answer:
+        chosen, source = ocr_answer, "solution image"
+    if chosen is not None:
+        text = ordering.format_prefill(lines, chosen)
+    elif saved:
+        text, source = ordering.format_spec(saved, question.effective_answer or ""), "saved"
+    elif sequences:
+        text, source = ordering.format_prefill(lines, sequences[0]["steps"]), "discussion"
+    elif ocr_answer:
+        text, source = ordering.format_prefill(lines, ocr_answer), "solution image"
+    else:
+        text, source = ordering.format_prefill(lines, []), "ocr" if lines else ""
+    return {"text": text, "source": source, "sequences": sequences, "ocr_items": ocr_items,
+            "ocr_answer": ocr_answer, "ocr_available": ocr_available, "ocr_ran": run_ocr,
+            "steps": ordering.step_count(question.text)}

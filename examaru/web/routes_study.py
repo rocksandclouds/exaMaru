@@ -12,14 +12,17 @@ from sqlalchemy.orm import Session, selectinload
 from examaru.config import get_settings
 from examaru.leitner import MODES
 from examaru.models import CardState, Exam, Question, QuestionImage, StudyRound, User, utcnow
+from examaru.ordering import is_candidate
 from examaru.stats import exam_overviews, exam_stats
 from examaru.study import (
+    TYPED_MAX,
     StudyError,
     advance,
     answer_at_position,
     current_item,
     mark_known,
     option_view,
+    ordering_view,
     round_summary,
     self_rate,
     set_hidden,
@@ -89,8 +92,8 @@ def _load_question(db: Session, qid: int) -> Question:
 
 
 @router.get("/study/{rid}")
-def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends(current_user),
-               db: Session = Depends(get_db)):
+def study_view(rid: int, request: Request, reveal: int = 0, mine: str = "",
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
     rnd = _get_round(db, rid, user)
     item = current_item(rnd)
     if item is None:
@@ -108,7 +111,26 @@ def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends
     settings = get_settings()
     options = option_view(question, rnd)
     labels = {o["letter"]: o["label"] for o in options}
+    kind = question.effective_kind
+    ordering: dict | None = None
+    if kind == "ordering":
+        items = question.ordering_items or {}
+        correct_seq = question.effective_answer or ""
+        given = (answer.selected or "") if answer else ""
+        ordering = {
+            "pool": ordering_view(question, rnd),
+            "steps": len(correct_seq),
+            "given": [{"letter": c, "text": items.get(c, "?"),
+                       "ok": i < len(correct_seq) and correct_seq[i] == c}
+                      for i, c in enumerate(given)],
+            "correct": [{"letter": c, "text": items.get(c, "?")} for c in correct_seq],
+            "distractors": [t for c, t in items.items() if c not in correct_seq],
+        }
+    typed = (answer.typed if answer is not None else mine.strip()[:TYPED_MAX]) or ""
     return render(request, "study.html", {
+        "ordering": ordering,
+        "dd_candidate": kind == "flashcard" and is_candidate(question.text),
+        "typed": typed,
         "options": options,
         "labels": labels if any(k != v for k, v in labels.items()) else None,
         "rnd": rnd,
@@ -117,7 +139,7 @@ def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends
         "answer": answer,
         "state": state,
         "reveal": bool(reveal) or answer is not None,
-        "kind": question.effective_kind,
+        "kind": kind,
         "upcoming_repeat": upcoming_repeat,
         "discussion": discussion,
         "disputed": question.is_disputed(settings.disputed_threshold),
@@ -155,11 +177,12 @@ async def study_answer(rid: int, request: Request, user: User = Depends(current_
 
 @router.post("/study/{rid}/self")
 def study_self(rid: int, request: Request, qid: int = Form(...), knew: int = Form(...),
-               user: User = Depends(current_user), db: Session = Depends(get_db)):
+               mine: str = Form(""), user: User = Depends(current_user),
+               db: Session = Depends(get_db)):
     rnd = _get_round(db, rid, user)
     try:
         _check_current(rnd, qid)
-        self_rate(db, rnd, _load_question(db, qid), bool(knew))
+        self_rate(db, rnd, _load_question(db, qid), bool(knew), typed=mine)
         db.commit()
     except StudyError as exc:
         db.rollback()

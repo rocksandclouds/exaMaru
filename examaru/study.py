@@ -64,6 +64,18 @@ def option_view(question: Question, rnd: StudyRound | None) -> list[dict]:
     return [{"letter": letter, "label": letter, "text": text} for letter, text in options.items()]
 
 
+def ordering_view(question: Question, rnd: StudyRound | None) -> list[dict]:
+    """Items of an ordering question in a random (seeded, reproducible) pool order:
+    ``letter`` (stored), ``key`` (shortcut 1–9) and ``text``. Always shuffled, otherwise
+    the set-up order could give the answer away."""
+    items = question.ordering_items or {}
+    letters = list(items)
+    seed = f"{rnd.id}:{rnd.position}:{question.id}" if rnd is not None else str(question.id)
+    random.Random(seed).shuffle(letters)
+    return [{"letter": letter, "key": i + 1, "text": items[letter]}
+            for i, letter in enumerate(letters)]
+
+
 def load_cards(session: Session, user_id: int, exam_id: int) -> list[leitner.CardInfo]:
     rows = session.execute(
         select(Question.id, Question.topic, Question.number, CardState)
@@ -216,6 +228,7 @@ def _record(
     correct: bool | None,
     action: str,
     settings: Settings,
+    typed: str | None = None,
 ) -> AnswerOutcome:
     item = current_item(rnd)
     if item is None or item["qid"] != question.id:
@@ -233,7 +246,7 @@ def _record(
         flag_modified(rnd, "queue")
     session.add(RoundAnswer(round_id=rnd.id, user_id=rnd.user_id, question_id=question.id,
                             position=rnd.position, selected=selected or None, correct=correct,
-                            action=action, is_repeat=is_repeat))
+                            action=action, is_repeat=is_repeat, typed=typed or None))
     session.flush()
     return AnswerOutcome(correct=correct, selected=selected, repeat_queued=repeat_queued)
 
@@ -241,8 +254,11 @@ def _record(
 def submit_answer(session: Session, rnd: StudyRound, question: Question, selected: str,
                   settings: Settings | None = None) -> AnswerOutcome:
     settings = settings or get_settings()
-    if question.effective_kind == "flashcard":
+    kind = question.effective_kind
+    if kind == "flashcard":
         raise StudyError("Lernkarten werden selbst bewertet.")
+    if kind == "ordering":
+        return _submit_ordering(session, rnd, question, selected, settings)
     valid = set(question.options or {})
     norm = "".join(sorted({c for c in selected.upper() if c in valid}))
     if not norm:
@@ -251,10 +267,29 @@ def submit_answer(session: Session, rnd: StudyRound, question: Question, selecte
     return _record(session, rnd, question, norm, correct, "answer", settings)
 
 
+def _submit_ordering(session: Session, rnd: StudyRound, question: Question, selected: str,
+                     settings: Settings) -> AnswerOutcome:
+    """Ordering: ``selected`` is the sequence of item letters; order matters."""
+    valid = set(question.ordering_items or {})
+    seq: list[str] = []
+    for c in selected.upper():
+        if c in valid and c not in seq:
+            seq.append(c)
+    if not seq:
+        raise StudyError("Bitte mindestens ein Element in den Antwortbereich ziehen.")
+    sequence = "".join(seq)[:16]
+    correct = sequence == (question.effective_answer or "")
+    return _record(session, rnd, question, sequence, correct, "answer", settings)
+
+
+TYPED_MAX = 4000
+
+
 def self_rate(session: Session, rnd: StudyRound, question: Question, knew: bool,
-              settings: Settings | None = None) -> AnswerOutcome:
+              settings: Settings | None = None, typed: str | None = None) -> AnswerOutcome:
     settings = settings or get_settings()
-    return _record(session, rnd, question, "", bool(knew), "self", settings)
+    typed = (typed or "").strip()[:TYPED_MAX] or None
+    return _record(session, rnd, question, "", bool(knew), "self", settings, typed=typed)
 
 
 def mark_known(session: Session, rnd: StudyRound, question: Question,

@@ -35,10 +35,10 @@ def questions(db):
 
 def test_lists_and_counts(db, questions):
     assert [q.number for q in clarify.list_questions(db, "open", 0.6)] == [2, 3, 4]
-    assert clarify.counts(db, 0.6) == {"open": 3, "done": 0, "review": 0}
+    assert clarify.counts(db, 0.6) == {"open": 3, "done": 0, "review": 0, "dd_open": 0, "dd_done": 0}
     clarify.save_override(questions[2], "b", "", "Doku sagt B", None)
     db.commit()
-    assert clarify.counts(db, 0.6) == {"open": 2, "done": 1, "review": 0}
+    assert clarify.counts(db, 0.6) == {"open": 2, "done": 1, "review": 0, "dd_open": 0, "dd_done": 0}
     assert questions[2].effective_answer == "B" and questions[2].override.note == "Doku sagt B"
     questions[2].needs_review = True
     db.commit()

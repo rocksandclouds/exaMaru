@@ -31,6 +31,13 @@ else
 fi
 
 info "Abhängigkeiten …"
+# Text recognition for drag & drop exhibits (added in a later version).
+if ! command -v tesseract >/dev/null 2>&1; then
+  info "Installiere tesseract-ocr (Texterkennung für Drag & Drop) …"
+  { DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tesseract-ocr >/dev/null; } ||
+    info "Achtung: tesseract-ocr nicht installiert – Drag & Drop ohne Texterkennung"
+fi
 if [[ "${EXAMARU_SCRAPER:-1}" == "1" ]]; then
   "$APP_DIR/.venv/bin/pip" install -q "${APP_DIR}[scraper]"
   bash "$APP_DIR/deploy/scraper-browser.sh" || info "Achtung: Camoufox-Browser nicht eingerichtet"

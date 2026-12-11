@@ -13,9 +13,15 @@
     return el.isContentEditable;
   }
 
+  function missingChoice(form) {
+    if (form.dataset.requireChoice) return !form.querySelector("input[name=opt]:checked");
+    if (form.dataset.requireOrder) return !form.querySelector(".dd-answer .dd-item");
+    return false;
+  }
+
   function submitForm(form) {
     if (!form || form.dataset.submitting) return;
-    if (form.dataset.requireChoice && !form.querySelector("input[name=opt]:checked")) {
+    if (missingChoice(form)) {
       flashHint(form);
       return;
     }
@@ -46,7 +52,7 @@
   // Prevent double submits on slow connections.
   document.addEventListener("submit", function (e) {
     var form = e.target;
-    if (form.dataset.requireChoice && !form.querySelector("input[name=opt]:checked")) {
+    if (missingChoice(form)) {
       e.preventDefault();
       flashHint(form);
       return;
@@ -58,9 +64,135 @@
     }
   });
 
+  // ---------------------------------------------------------- ordering (drag & drop)
+  var dd = null;
+
+  function setupOrdering(root) {
+    var form = root.closest("form");
+    var pool = root.querySelector(".dd-pool");
+    var answer = root.querySelector(".dd-answer");
+    var inputs = form.querySelector(".dd-inputs");
+    var steps = parseInt(root.dataset.steps, 10) || 0;
+    var hint = form.querySelector("[data-dd-hint]");
+    var hintText = hint ? hint.innerHTML : "";
+    var dragged = null;
+
+    function sync() {
+      inputs.innerHTML = "";
+      var items = answer.querySelectorAll(".dd-item");
+      items.forEach(function (it) {
+        var inp = document.createElement("input");
+        inp.type = "hidden"; inp.name = "opt"; inp.value = it.dataset.letter;
+        inputs.appendChild(inp);
+      });
+      answer.classList.toggle("over-limit", steps > 0 && items.length > steps);
+      if (hint && steps) {
+        hint.innerHTML = items.length + " von " + steps + " Schritten gewählt. " + hintText;
+      }
+    }
+
+    // Pool keeps its original (shuffled) order when items go back.
+    function returnToPool(it) {
+      var key = parseInt(it.dataset.key, 10);
+      var after = null;
+      pool.querySelectorAll(".dd-item").forEach(function (o) {
+        if (!after && parseInt(o.dataset.key, 10) > key) after = o;
+      });
+      pool.insertBefore(it, after);
+    }
+
+    function toggle(it) {
+      if (it.parentNode === answer) returnToPool(it); else answer.appendChild(it);
+      sync();
+    }
+
+    root.addEventListener("click", function (e) {
+      var it = e.target.closest(".dd-item");
+      if (!it) return;
+      var btn = e.target.closest("button");
+      if (btn) {
+        if (btn.classList.contains("dd-up") && it.previousElementSibling) answer.insertBefore(it, it.previousElementSibling);
+        if (btn.classList.contains("dd-down") && it.nextElementSibling) answer.insertBefore(it.nextElementSibling, it);
+        sync();
+        return;
+      }
+      toggle(it);
+    });
+
+    root.addEventListener("keydown", function (e) {
+      var it = e.target.closest && e.target.closest(".dd-item");
+      if (!it || (e.key !== " " && e.key !== "Enter")) return;
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) return;
+      if (e.key === " ") { e.preventDefault(); toggle(it); it.focus(); }
+    });
+
+    root.addEventListener("dragstart", function (e) {
+      var it = e.target.closest(".dd-item");
+      if (!it) return;
+      dragged = it;
+      it.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      try { e.dataTransfer.setData("text/plain", it.dataset.letter); } catch (err) { /* IE */ }
+    });
+    root.addEventListener("dragend", function () {
+      if (dragged) dragged.classList.remove("dragging");
+      dragged = null;
+      root.querySelectorAll(".drag-over").forEach(function (l) { l.classList.remove("drag-over"); });
+      sync();
+    });
+    [pool, answer].forEach(function (list) {
+      list.addEventListener("dragover", function (e) {
+        if (!dragged) return;
+        e.preventDefault();
+        list.classList.add("drag-over");
+        if (list === answer) {
+          var after = null;
+          answer.querySelectorAll(".dd-item:not(.dragging)").forEach(function (o) {
+            var box = o.getBoundingClientRect();
+            if (!after && e.clientY < box.top + box.height / 2) after = o;
+          });
+          if (dragged.nextElementSibling !== after || dragged.parentNode !== answer) answer.insertBefore(dragged, after);
+        }
+      });
+      list.addEventListener("dragleave", function (e) {
+        if (!list.contains(e.relatedTarget)) list.classList.remove("drag-over");
+      });
+      list.addEventListener("drop", function (e) {
+        e.preventDefault();
+        list.classList.remove("drag-over");
+        if (dragged && list === pool && dragged.parentNode !== pool) returnToPool(dragged);
+        sync();
+      });
+    });
+
+    sync();
+    return {
+      onKey: function (e) {
+        if (/^[1-9]$/.test(e.key)) {
+          var it = root.querySelector(".dd-item[data-key='" + e.key + "']");
+          if (it) { e.preventDefault(); toggle(it); return true; }
+        }
+        if (e.key === "Backspace") {
+          var items = answer.querySelectorAll(".dd-item");
+          if (items.length) { e.preventDefault(); returnToPool(items[items.length - 1]); sync(); }
+          return true;
+        }
+        return false;
+      }
+    };
+  }
+
   document.addEventListener("keydown", function (e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(document.activeElement)) return;
+    var el = document.activeElement;
+    // Flashcard answer field: Ctrl/Cmd+Enter reveals, Esc leaves the field.
+    if (el && el.tagName === "TEXTAREA" && el.form && el.form.dataset.key === "enter") {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitForm(el.form); }
+      else if (e.key === "Escape") el.blur();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(el)) return;
     var key = e.key;
+    if (dd && dd.onKey(e)) return;
     if (key === "Enter") {
       var active = document.activeElement;
       // Let a focused button/link do its own thing.
@@ -100,6 +232,8 @@
       });
     }
     updateChooseHint();
+    var ddRoot = document.querySelector("form .dd[data-steps]");
+    if (ddRoot) dd = setupOrdering(ddRoot);
     // Auto-refresh while the image fetcher runs.
     var running = document.querySelector("[data-autorefresh]");
     if (running) setTimeout(function () { location.reload(); }, parseInt(running.dataset.autorefresh, 10) || 5000);
