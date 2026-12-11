@@ -144,3 +144,25 @@ def test_ocr_exhibit_image():
 def test_ocr_without_tesseract(monkeypatch):
     monkeypatch.setattr(ordering.shutil, "which", lambda name: None)
     assert ordering.ocr_items([EXHIBIT]) == []
+
+
+def test_junk_tokens_and_step_texts():
+    words = [(16, 40, "Create"), (60, 40, "a"), (71, 40, "©"), (90, 40, "session"), (150, 40, "Q)"),
+             (180, 40, "policy.")]
+    assert ordering.parse_tsv(_tsv(words)) == ["Create a session policy."]
+    assert ordering.parse_sequence("1. Publish App1 2. Create a policy Reference -") == [
+        "Publish App1", "Create a policy"]
+    lines = ["Publish App1 in Azure AD.", "Create a configured. policy Q) controls", "Distractor"]
+    text = ordering.format_prefill(lines, ["Publish App1", "Create a policy controls"], True)
+    assert text.splitlines() == ["1 | Publish App1", "2 | Create a policy controls", "- | Distractor"]
+
+
+@pytest.mark.skipif(not ordering.tesseract_available(), reason="tesseract not installed")
+def test_ocr_exhibit_with_arrow_icons():
+    """Arrow buttons between the columns and a wrapped line must not garble the items."""
+    assert ordering.ocr_items([EXHIBIT.with_name("dd_exhibit_icons.png")]) == [
+        "Publish App1 in Azure AD.",
+        "Create a conditional access policy that has session controls configured.",
+        "From Microsoft Defender for Cloud Apps, create a session policy.",
+        "From Microsoft Defender for Cloud Apps, modify the Connected apps settings for App1.",
+    ]

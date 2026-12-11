@@ -38,14 +38,16 @@
   </label>
   {% if prefill.sequences or prefill.ocr_answer %}
   <div class="small">
-    <strong>Vorschläge für die Reihenfolge</strong> (übernehmen ersetzt die Positionen, ungesicherte Änderungen gehen verloren):
+    <strong>Vorschläge für die Reihenfolge</strong> (übernehmen setzt die Positionen neu, ungesicherte Änderungen im Feld gehen verloren):
     <ul class="dd-suggestions">
       {% for s in prefill.sequences[:5] %}
-      <li><a href="?{{ params }}&use=d{{ loop.index0 }}">übernehmen</a> · Diskussion, {{ s.comments }} Kommentar{{ 'e' if s.comments != 1 }}, Punkte {{ s.score }}:
+      <li>{% if s.text == prefill.text %}<span class="tag tag-override">aktuell im Feld</span>{% else %}<a href="?{{ params }}&use={{ s.use }}">übernehmen</a>{% endif %}
+        {% if s.step_text != s.text %}· {% if s.step_text == prefill.text %}<span class="tag tag-override">Texte im Feld</span>{% else %}<a href="?{{ params }}&use={{ s.use_text }}" title="Reihenfolge und Texte der Schritte aus dem Kommentar übernehmen (z. B. bei Fehlern der Texterkennung)">mit Kommentartexten</a>{% endif %}{% endif %}
+        · Diskussion, {{ s.comments }} Kommentar{{ 'e' if s.comments != 1 }}, Punkte {{ s.score }}{% if s.variants > 1 %} ({{ s.variants }} gleichwertige Schreibweisen){% endif %}:
         <ol>{% for step in s.steps %}<li>{{ step }}</li>{% endfor %}</ol></li>
       {% endfor %}
       {% if prefill.ocr_answer %}
-      <li><a href="?{{ params }}&use=img">übernehmen</a> · Lösungsbild (ExamTopics):
+      <li>{% if prefill.img_text == prefill.text %}<span class="tag tag-override">aktuell im Feld</span>{% else %}<a href="?{{ params }}&use=img">übernehmen</a>{% endif %} · Lösungsbild (ExamTopics):
         <ol>{% for step in prefill.ocr_answer %}<li>{{ step }}</li>{% endfor %}</ol></li>
       {% endif %}
     </ul>

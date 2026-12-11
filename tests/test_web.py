@@ -369,3 +369,26 @@ def test_flashcard_typed_answer(client, db):
     assert "Deine Antwort" in page
     ans = db.query(RoundAnswer).filter_by(question_id=int(qid)).one()
     assert ans.typed == "A2 B1\n<C3>" and ans.correct is False
+
+
+def test_drag_drop_suggestions_merged_and_applied(client, db):
+    rec = dict(DD_RECORD)
+    rec["discussion"] = [
+        "1) Create a remote network 2) Configure a security profile 3) Create a web content "
+        "filtering policy upvoted 5 times",
+        "1. Configure a security profile 2. Create a remote network 3. Create a web content "
+        "filtering policy upvoted 1 times",
+    ]
+    login(client)
+    upload(client, json.dumps([rec]).encode(), filename="SC-300 dd.json")
+    q = db.query(Question).one()
+
+    def spec(html):
+        return re.search(r'name="spec"[^>]*>(.*?)</textarea>', html, re.S).group(1)
+
+    page = client.get(f"/clarify/{q.id}/ordering?status=dd_open").text
+    assert spec(page).startswith("1 | Create a remote network")
+    assert "aktuell im Feld" in page and "use=d1" in page and "use=d0" not in page
+    page = client.get(f"/clarify/{q.id}/ordering?status=dd_open&use=d1").text
+    assert spec(page).startswith("1 | Configure a security profile")
+    assert "use=d0" in page

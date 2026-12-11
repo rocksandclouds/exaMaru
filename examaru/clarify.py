@@ -202,12 +202,14 @@ def ordering_prefill(question: Question, media_dir: Path, run_ocr: bool = True,
     lines = list(saved.values()) if saved else ocr_items
     chosen: list[str] | None = None
     source = ""
-    if use and use.startswith("d") and use[1:].isdigit() and int(use[1:]) < len(sequences):
+    use_step_text = False
+    if use and use[:1] in "dt" and use[1:].isdigit() and int(use[1:]) < len(sequences):
         chosen, source = sequences[int(use[1:])]["steps"], "discussion"
+        use_step_text = use[0] == "t"
     elif use == "img" and ocr_answer:
         chosen, source = ocr_answer, "solution image"
     if chosen is not None:
-        text = ordering.format_prefill(lines, chosen)
+        text = ordering.format_prefill(lines, chosen, use_step_text)
     elif saved:
         text, source = ordering.format_spec(saved, question.effective_answer or ""), "saved"
     elif sequences:
@@ -216,6 +218,21 @@ def ordering_prefill(question: Question, media_dir: Path, run_ocr: bool = True,
         text, source = ordering.format_prefill(lines, ocr_answer), "solution image"
     else:
         text, source = ordering.format_prefill(lines, []), "ocr" if lines else ""
-    return {"text": text, "source": source, "sequences": sequences, "ocr_items": ocr_items,
+    # Suggestions that lead to the same set-up text are merged; the template marks the
+    # one that matches the current text.
+    merged: list[dict] = []
+    for i, seq in enumerate(sequences):
+        seq_text = ordering.format_prefill(lines, seq["steps"])
+        same = next((m for m in merged if m["text"] == seq_text), None)
+        if same is not None:
+            same["score"] += seq["score"]
+            same["comments"] += seq["comments"]
+            same["variants"] += 1
+            continue
+        merged.append({**seq, "use": f"d{i}", "use_text": f"t{i}", "text": seq_text,
+                       "step_text": ordering.format_prefill(lines, seq["steps"], True),
+                       "variants": 1})
+    img_text = ordering.format_prefill(lines, ocr_answer) if ocr_answer else None
+    return {"text": text, "source": source, "sequences": merged, "img_text": img_text, "ocr_items": ocr_items,
             "ocr_answer": ocr_answer, "ocr_available": ocr_available, "ocr_ran": run_ocr,
             "steps": ordering.step_count(question.text)}

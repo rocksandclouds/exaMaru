@@ -16,6 +16,7 @@ import re
 import shutil
 import string
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,9 +105,10 @@ def format_spec(items: dict[str, str], answer: str) -> str:
     return "\n".join(f"{pos.get(letter, '-')} | {text}" for letter, text in items.items())
 
 
-def format_prefill(lines: list[str], sequence: list[str]) -> str:
+def format_prefill(lines: list[str], sequence: list[str], use_step_text: bool = False) -> str:
     """Set-up text from OCR lines (all items) and a sequence of step texts (discussion).
-    Steps are matched to the OCR items; unmatched steps are added as new items."""
+    Steps are matched to the OCR items; unmatched steps are added as new items. With
+    ``use_step_text`` matched items get the text of the step (e.g. to fix OCR errors)."""
     items = list(lines)
     positions: dict[int, int] = {}
     for n, step in enumerate(sequence, start=1):
@@ -114,6 +116,8 @@ def format_prefill(lines: list[str], sequence: list[str]) -> str:
         if i is None:
             items.append(step)
             i = len(items) - 1
+        elif use_step_text:
+            items[i] = step
         positions[i] = n
     return "\n".join(f"{positions.get(i, '-')} | {text}" for i, text in enumerate(items))
 
@@ -146,9 +150,13 @@ _ARROW_RE = re.compile(r"\s*(?:→|->|=>|⇒)\s*")
 _URL_RE = re.compile(r"https?://\S+")
 
 
+_TRAILER_RE = re.compile(r"\s*\b(?:references?|refs?|sources?|links?)\b\s*[:\-–]*\s*$", re.I)
+
+
 def _clean_step(text: str) -> str:
     text = _URL_RE.sub("", text)
     text = re.sub(r"\s+", " ", text).strip(" ,;")
+    text = _TRAILER_RE.sub("", text).strip(" ,;-–")
     return text[:300]
 
 
@@ -218,6 +226,14 @@ def _is_header(text: str) -> bool:
     return bool(words) and all(w in _HEADER_WORDS for w in words)
 
 
+# Icons in the exhibits are read as stray symbols ("©", "Q)", "|").
+_JUNK_RE = re.compile(r"[\W_]+|[A-Za-z0-9][)\]}>]|[(\[{<][A-Za-z0-9]")
+
+
+def _is_junk(word: str) -> bool:
+    return bool(_JUNK_RE.fullmatch(word))
+
+
 def parse_tsv(tsv: str, side: str = "left") -> list[str]:
     """Items from tesseract TSV output: lines of the left column (list of actions) or,
     with ``side="right"``, of the answer area (solution images), grouped into items by
@@ -240,10 +256,16 @@ def parse_tsv(tsv: str, side: str = "left") -> list[str]:
             page_width = width
             continue
         text = cols[11].strip().strip("‘’'\"|")
-        if level != 5 or not text or conf < 20:
+        if level != 5 or not text or conf < 20 or _is_junk(text):
             continue
-        words.append({"text": text, "left": left, "top": top, "height": height,
+        words.append({"text": text, "left": left, "top": top, "height": height, "width": width,
                       "center": top + height / 2})
+    # Icons (arrow buttons) are read as short "words" with a much taller box.
+    if words:
+        heights = sorted(w["height"] for w in words)
+        typical = heights[len(heights) // 2]
+        words = [w for w in words
+                 if not (len(w["text"]) <= 3 and w["height"] > 2.2 * typical and w["width"] < 3 * w["height"])]
     # Column boundary: the word "Answer" directly followed by "Area".
     boundary = page_width / 2 if page_width else None
     ordered = sorted(words, key=lambda w: (round(w["center"] / 4), w["left"]))
@@ -254,20 +276,23 @@ def parse_tsv(tsv: str, side: str = "left") -> list[str]:
             break
     if boundary is not None:
         words = [w for w in words if (w["left"] < boundary) == (side == "left")]
-    # Own line grouping (tesseract sometimes joins lines of different heights).
+    # Own line grouping (tesseract sometimes joins lines of different heights). Words are
+    # compared by the smaller height: tesseract occasionally reports far too tall boxes
+    # (e.g. a wrapped word next to an icon), which would swallow the line above.
     lines: list[dict] = []
     for w in sorted(words, key=lambda w: w["center"]):
         line = next((ln for ln in lines
-                     if abs(ln["center"] - w["center"]) < 0.6 * max(ln["height"], w["height"])),
+                     if abs(ln["center"] - w["center"]) < 0.6 * min(ln["ref"], w["height"])),
                     None)
         if line is None:
             line = {"words": [], "center": w["center"], "top": w["top"],
-                    "bottom": w["top"] + w["height"], "height": w["height"]}
+                    "bottom": w["top"] + w["height"], "height": w["height"], "ref": w["height"]}
             lines.append(line)
         line["words"].append(w)
         line["top"] = min(line["top"], w["top"])
         line["bottom"] = max(line["bottom"], w["top"] + w["height"])
         line["height"] = max(line["height"], w["height"])
+        line["ref"] = min(line["ref"], w["height"])
     rows = []
     for line in sorted(lines, key=lambda ln: ln["top"]):
         text = " ".join(w["text"] for w in sorted(line["words"], key=lambda w: w["left"]))
@@ -295,13 +320,35 @@ def tesseract_available() -> bool:
     return shutil.which("tesseract") is not None
 
 
+UPSCALE_BELOW = 1600  # px width: exhibits are small, tesseract reads 2x enlarged text better
+
+
+def _upscaled(path: Path, target: Path) -> Path:
+    """A 2x enlarged grayscale copy of small images (Pillow), else the original path."""
+    try:
+        from PIL import Image
+    except ImportError:  # pragma: no cover - Pillow is a dependency
+        return path
+    try:
+        with Image.open(path) as img:
+            if img.width >= UPSCALE_BELOW:
+                return path
+            img = img.convert("L").resize((img.width * 2, img.height * 2), Image.LANCZOS)
+            img.save(target, "PNG")
+            return target
+    except (OSError, ValueError):
+        return path
+
+
 def ocr_image(path: Path | str, side: str = "left", timeout: float = 60) -> list[str]:
     """Items read from an exhibit image with tesseract; [] if unavailable or failed."""
     if not tesseract_available():
         return []
     try:
-        proc = subprocess.run(["tesseract", str(path), "stdout", "--psm", "6", "tsv"],
-                              capture_output=True, text=True, timeout=timeout, check=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _upscaled(Path(path), Path(tmp) / "ocr.png")
+            proc = subprocess.run(["tesseract", str(source), "stdout", "--psm", "6", "tsv"],
+                                  capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
         return []
     if proc.returncode != 0:

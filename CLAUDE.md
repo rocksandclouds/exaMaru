@@ -235,8 +235,13 @@ tests/           pytest
   der Diskussion (`discussion_sequences`: `1. 2. 3.`, `1)`, `1-`, `Step 1:`, Pfeile; ähnliche
   zusammengefasst, Punkte = Kommentare + Upvotes), sonst OCR des Lösungsbilds (rechte Spalte).
   Zuordnung Schritt → Aktion per `difflib` (`best_match`). `?use=d<N>`/`?use=img` übernimmt
-  einen anderen Vorschlag, `?ocr=1` erzwingt OCR auch bei gespeicherter Einrichtung.
-* OCR: `tesseract <bild> stdout --psm 6 tsv` (Subprozess, fehlt es → leer), `parse_tsv`:
+  einen anderen Vorschlag, `?use=t<N>` zusätzlich die Schritt-Texte des Kommentars (gegen
+  OCR-Fehler), `?ocr=1` erzwingt OCR auch bei gespeicherter Einrichtung. Vorschläge mit gleichem
+  Ergebnis werden zusammengefasst, der aktive ist als „aktuell im Feld“ markiert.
+* OCR: Bilder < 1600 px Breite werden per Pillow 2× vergrößert (Graustufen), dann
+  `tesseract <bild> stdout --psm 6 tsv` (Subprozess, fehlt es → leer). Pfeil-Symbole zwischen
+  den Spalten fallen weg (Symbol-Tokens wie `©`/`Q)`, kurze Wörter mit > 2,2× typischer Höhe);
+  Zeilen werden über die kleinere Worthöhe gruppiert (Tesseract liefert teils zu hohe Boxen). `parse_tsv`:
   Spaltengrenze = Überschrift „Answer Area“, sonst Bildmitte; eigene Zeilengruppierung, neue
   Aktion bei vertikaler Lücke ≥ 0,8 Zeilenhöhe (Kleinbuchstabe am Zeilenanfang = Fortsetzung).
 * Lernen (`kind == "ordering"`): `study.ordering_view` mischt die Aktionen immer (Seed wie bei
