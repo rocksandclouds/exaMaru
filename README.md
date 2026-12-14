@@ -11,7 +11,12 @@ LXC-Container (Debian 12/13) mit PostgreSQL, ohne Docker.
   fehlender Fragen (nicht bei partiellen Dateien), Bericht über neu, geändert,
   unverändert, archiviert und fehlerhaft.
 * **Antwort-Ermittlung** aus der Community-Diskussion, auch bei Mehrfachauswahl, mit
-  Konsens in %. Hotspot- und Drag-&-Drop-Fragen werden zu Lernkarten mit Selbstbewertung.
+  Konsens in %. Hotspot- und Zuordnungsfragen werden zu Lernkarten mit Selbstbewertung; vor
+  „Antwort zeigen“ lässt sich die eigene Antwort eintippen, sie steht dann neben der Lösung.
+* **Drag & Drop (Reihenfolge):** „Which three actions should you perform in sequence?“ wird
+  erkannt und unter **Klären → Drag & Drop** einmal eingerichtet (Aktionen per Texterkennung aus
+  der Abbildung, Reihenfolge aus der Diskussion vorbelegt). Danach wird beim Lernen echt
+  gezogen bzw. angetippt und automatisch bewertet.
 * **Korrekturen** (Overrides) mit Notiz. Ein Re-Import überschreibt sie nie. Ändert sich
   die Frage, wird sie als „zu prüfen“ markiert.
 * **Klären:** Fragen ohne eindeutige Community-Antwort (geringer Konsens oder keine Antwort)

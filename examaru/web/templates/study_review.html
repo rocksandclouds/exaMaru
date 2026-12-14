@@ -24,13 +24,42 @@
 
   {% if answer.action == 'known' %}
   <div class="result" role="status">„Weiß ich“ – ohne Antwort ausgeblendet.</div>
+  {% elif kind == 'ordering' %}
+  <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}" role="status">{{ '✔ Richtige Reihenfolge!' if answer.correct else '✘ Leider falsch.' }}</div>
   {% elif kind == 'flashcard' %}
   <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}" role="status">{{ 'Gewusst ✔' if answer.correct else 'Nicht gewusst' }}</div>
   {% else %}
   <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}" role="status">{{ '✔ Richtig!' if answer.correct else '✘ Leider falsch.' }}</div>
   {% endif %}
 
-  {% if options %}
+  {% if typed %}
+  <div class="card mine-shown"><div class="small muted">Deine Antwort</div><div class="mine-text">{{ typed }}</div></div>
+  {% endif %}
+
+  {% if ordering %}
+  <div class="dd dd-result">
+    {% if ordering.given %}
+    <div class="dd-col">
+      <div class="dd-head small">Deine Reihenfolge</div>
+      <ol class="dd-list">
+        {% for it in ordering.given %}<li class="dd-item {{ 'is-correct' if it.ok else 'is-wrong' }}"><span class="dd-text">{{ it.text }}</span><span class="mark small">{{ '✔' if it.ok else '✘' }}</span></li>{% endfor %}
+      </ol>
+    </div>
+    {% endif %}
+    <div class="dd-col">
+      <div class="dd-head small">Richtige Reihenfolge</div>
+      <ol class="dd-list">
+        {% for it in ordering.correct %}<li class="dd-item is-correct"><span class="dd-text">{{ it.text }}</span></li>{% endfor %}
+      </ol>
+      {% if ordering.distractors %}
+      <div class="dd-head small">Nicht benötigt</div>
+      <ul class="dd-list dd-distractors">
+        {% for t in ordering.distractors %}<li class="dd-item"><span class="dd-text">{{ t }}</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+  {% elif options %}
   <div class="options readonly">
     {% for o in options %}
     {% set is_sel = o.letter in selected %}{% set is_ok = o.letter in correct_letters %}
@@ -42,7 +71,7 @@
     {% endfor %}
   </div>
   {% endif %}
-  {{ answer_info(q, disputed, settings, labels) }}
+  {{ answer_info(q, disputed, settings, None if ordering else labels) }}
   {{ images(answer_images) }}
 
   <div class="actions sticky-actions">

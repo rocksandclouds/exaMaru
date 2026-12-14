@@ -4,7 +4,9 @@
 
 {% macro answer_info(q, disputed, settings, labels=None) -%}
 <div class="answer-info">
-  {% if q.effective_answer or (q.override and q.override.answer_text) %}
+  {% if q.ordering_items %}
+    {# ordering questions show their sequence themselves #}
+  {% elif q.effective_answer or (q.override and q.override.answer_text) %}
     {% if q.effective_answer %}
     <p class="answer-line">Richtige Antwort: <strong class="letters">{{ shown_letters(q.effective_answer, labels) }}</strong>
       {% if labels %}<span class="small muted">· Original-Buchstabe{{ 'n' if q.effective_answer|length > 1 }}: <strong>{{ q.effective_answer }}</strong> (für die Diskussion)</span>{% endif %}</p>

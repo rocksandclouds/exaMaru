@@ -13,6 +13,10 @@ setting_up_container
 network_check
 update_os
 
+msg_info "Installing Dependencies"
+$STD apt install -y tesseract-ocr
+msg_ok "Installed Dependencies"
+
 PG_VERSION="17" setup_postgresql
 PG_DB_NAME="examaru" PG_DB_USER="examaru" setup_postgresql_db
 PYTHON_VERSION="3.12" setup_uv

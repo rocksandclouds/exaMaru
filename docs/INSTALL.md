@@ -219,6 +219,23 @@ exaMaru die Original-Seiten und speichert die Abbildungen unter `/opt/examaru/da
 * Die Bilder erscheinen an der Stelle der Platzhalter im Fragetext. Lösungsbilder, z. B. bei
   Hotspot-Fragen, erscheinen erst nach „Antwort zeigen“.
 
+### Drag & Drop einrichten (Texterkennung)
+
+Reihenfolge-Fragen („DRAG DROP … Which three actions should you perform in sequence?“) zeigen
+die Aktionen nur in der Abbildung. Unter **Klären → Drag & Drop** werden sie einmal
+eingerichtet: Eine Zeile pro Aktion, `1 | Text` für Schritt 1 usw., `- | Text` für Ablenker.
+Vorbelegt wird aus
+
+* der Abbildung per Texterkennung (`tesseract-ocr`, installiert der Installer bzw. das
+  Update; die Abbildung muss vorher unter **Daten nachladen** geladen sein),
+* nummerierten Reihenfolgen in der Diskussion (`1. … 2. … 3. …`, `a → b → c`), die beste nach
+  Kommentaren und Upvotes, weitere als Vorschläge zum Übernehmen,
+* dem Lösungsbild von ExamTopics (rechte Spalte), falls keine Diskussion passt.
+
+Die Texterkennung ist nicht perfekt – Aktionen kurz gegen die Abbildung prüfen. Danach
+erscheinen die Fragen beim Lernen mit Ziehen/Antippen (Tasten 1–9, Rücktaste) und werden
+automatisch bewertet. Zuordnungsfragen („drag … to the correct targets“) bleiben Lernkarten.
+
 ### Platzhalter `[sampleXML/xmlfile-15_4.png]`
 
 Bei älteren Fragen bindet ExamTopics die Abbildung nicht mehr ein, sondern zeigt nur diesen
@@ -327,7 +344,8 @@ systemd-Units aktualisieren → Neustart.
 
 * Der Timer `examaru-backup.timer` sichert täglich:
   * die Datenbank per `pg_dump -Fc` nach `/var/backups/examaru/examaru-db-<zeit>.dump`
-  * die Bilder als `examaru-media-<zeit>.tar.gz`
+  * die Bilder inkrementell nach `/var/backups/examaru/media` (nur neue Dateien; in der App
+    gelöschte Bilder liegen noch `EXAMARU_BACKUP_KEEP_DAYS` Tage in `media-removed`)
 * Aufbewahrung: `EXAMARU_BACKUP_KEEP_DAYS` (Standard **5** Tage, `0` = alles behalten).
   Zielordner: `EXAMARU_BACKUP_DIR`.
 * Sofort sichern: `systemctl start examaru-backup.service` oder
@@ -335,7 +353,7 @@ systemd-Units aktualisieren → Neustart.
 * Zurückspielen:
 
   ```bash
-  bash /opt/examaru/deploy/restore.sh /var/backups/examaru/examaru-db-….dump [/var/backups/examaru/examaru-media-….tar.gz]
+  bash /opt/examaru/deploy/restore.sh /var/backups/examaru/examaru-db-….dump [/var/backups/examaru/media]
   ```
 
 Sicherst du den Container zusätzlich mit vzdump oder PBS, reicht die kurze Aufbewahrung.

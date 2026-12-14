@@ -348,10 +348,10 @@ update_from_host() {
   pct status "$ctid" >/dev/null 2>&1 || die "Container $ctid existiert nicht."
   [[ "$(pct status "$ctid")" == *running* ]] || pct start "$ctid"
   pct exec "$ctid" -- test -f "$APP_DIR/deploy/update.sh" || die "Keine ${APP}-Installation in Container $ctid."
-  msg_info "Sichere Datenbank …"
-  pct exec "$ctid" -- bash "$APP_DIR/deploy/backup.sh" >/dev/null
+  msg_info "Sichere Datenbank und Bilder …"
+  pct exec "$ctid" -- bash "$APP_DIR/deploy/backup.sh"
   push_code_to_ct "$ctid"
-  pct exec "$ctid" -- env EXAMARU_SKIP_FETCH=1 bash "$APP_DIR/deploy/update.sh" </dev/null
+  pct exec "$ctid" -- env EXAMARU_SKIP_FETCH=1 EXAMARU_SKIP_BACKUP=1 bash "$APP_DIR/deploy/update.sh" </dev/null
   msg_ok "Update von Container $ctid abgeschlossen ($CODE_VERSION)"
 }
 
@@ -365,13 +365,13 @@ update_in_container() {
     [[ "${answer,,}" =~ ^(n|nein)$ ]] && exit 0
   fi
   command -v curl >/dev/null 2>&1 || die "curl fehlt (apt-get install -y curl)."
-  msg_info "Sichere Datenbank …"
-  bash "$APP_DIR/deploy/backup.sh" >/dev/null
+  msg_info "Sichere Datenbank und Bilder …"
+  bash "$APP_DIR/deploy/backup.sh"
   local archive
   archive="$(build_archive)"
   CODE_VERSION="$(tar -xzOf "$archive" ./.examaru-version 2>/dev/null || echo unknown)"
   bash -c "$REPLACE_CODE_SNIPPET" _ "$APP_DIR" "$archive"
-  EXAMARU_SKIP_FETCH=1 bash "$APP_DIR/deploy/update.sh" </dev/null
+  EXAMARU_SKIP_FETCH=1 EXAMARU_SKIP_BACKUP=1 bash "$APP_DIR/deploy/update.sh" </dev/null
   msg_ok "Update abgeschlossen ($CODE_VERSION)"
 }
 

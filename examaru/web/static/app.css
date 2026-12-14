@@ -211,3 +211,45 @@ kbd { font: 600 .7rem/1 ui-monospace, monospace; padding: .15rem .3rem; border-r
 .votebar span { display: block; height: 100%; background: var(--primary); }
 .vote-option .mark { text-align: right; }
 .stack label.option { flex-direction: row; gap: .75rem; font-size: 1rem; color: var(--fg); }
+
+/* ordering (drag & drop) questions */
+.dd { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: .75rem; }
+@media (max-width: 700px) { .dd { grid-template-columns: 1fr; } }
+.dd-head { color: var(--muted); font-weight: 600; margin: .25rem 0 .4rem; }
+.dd-list { list-style: none; margin: 0 0 .5rem; padding: .4rem; min-height: 3.5rem; border: 2px dashed var(--border); border-radius: var(--radius);
+  display: flex; flex-direction: column; gap: .4rem; }
+.dd-answer { counter-reset: dd; border-color: var(--primary); }
+.dd-result .dd-list { border-style: solid; }
+.dd-list.drag-over { background: var(--info-bg); }
+.dd-item { display: flex; gap: .6rem; align-items: center; padding: .6rem .7rem; background: var(--card); border: 2px solid var(--border);
+  border-radius: 10px; cursor: grab; user-select: none; touch-action: manipulation; }
+.dd-result .dd-item, .dd-distractors .dd-item { cursor: default; }
+.dd-item:focus-visible { outline: 2px solid var(--primary); }
+.dd-item.dragging { opacity: .5; }
+.dd-item .dd-text { flex: 1; }
+.dd-key { flex: 0 0 1.6rem; height: 1.6rem; border-radius: 6px; border: 1px solid var(--border); display: flex; align-items: center;
+  justify-content: center; font-size: .8rem; color: var(--muted); }
+.dd-answer .dd-key { background: var(--primary); color: #fff; border-color: var(--primary); }
+.dd-answer .dd-key::before { counter-increment: dd; content: counter(dd); }
+.dd-answer .dd-key { font-size: 0; }
+.dd-answer .dd-key::before { font-size: .8rem; }
+.dd-move { display: none; gap: .2rem; }
+.dd-answer .dd-move { display: flex; }
+.dd-move button { border: 1px solid var(--border); background: var(--bg); color: var(--fg); border-radius: 6px; width: 1.9rem; height: 1.9rem; cursor: pointer; }
+.dd-list.over-limit { border-color: var(--bad); }
+.dd-result ol.dd-list { counter-reset: dd; }
+.dd-result ol .dd-item::before { counter-increment: dd; content: counter(dd) "."; color: var(--muted); }
+.dd-item.is-correct { border-color: var(--ok); background: var(--ok-bg); }
+.dd-item.is-wrong { border-color: var(--bad); background: var(--bad-bg); }
+.dd-distractors .dd-item { color: var(--muted); text-decoration: line-through; }
+
+/* flashcards: own answer */
+.reveal-form { margin-bottom: 1rem; }
+.mine-label { display: block; margin-bottom: .3rem; }
+textarea.mine { width: 100%; font: inherit; padding: .6rem; border: 2px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--fg); resize: vertical; }
+textarea.mine:focus { border-color: var(--primary); outline: none; }
+.mine-shown { border-left: 4px solid var(--primary); margin-bottom: 1rem; }
+.mine-text { white-space: pre-wrap; }
+textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem; }
+.dd-suggestions { margin: .3rem 0; padding-left: 1.2rem; }
+.dd-suggestions ol { margin: .2rem 0 .5rem; }

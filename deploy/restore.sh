@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # exaMaru – restore a backup created by backup.sh.
-#   bash /opt/examaru/deploy/restore.sh /var/backups/examaru/examaru-db-20260101-031500.dump [media.tar.gz]
+#   bash /opt/examaru/deploy/restore.sh /var/backups/examaru/examaru-db-20260101-031500.dump [/var/backups/examaru/media]
+# The optional second argument is the image mirror directory (or an old media .tar.gz).
 # WARNING: replaces the current database content.
 set -Eeuo pipefail
 # pct exec passes the host locale (often not installed in the container) and cwd /root,
@@ -27,8 +28,14 @@ read -rp "Datenbank '$DB_NAME' wird überschrieben. Fortfahren? (ja/nein) " answ
 systemctl stop examaru.service
 runuser -u postgres -- pg_restore --clean --if-exists --no-owner --role=examaru -d "$DB_NAME" <"$DUMP"
 if [[ -n "$MEDIA" ]]; then
-  mkdir -p "$DATA_DIR"
-  tar -xzf "$MEDIA" -C "$DATA_DIR"
+  mkdir -p "$DATA_DIR/media"
+  if [[ -d "$MEDIA" ]]; then
+    # Images deleted after the backup was taken are kept in media-removed for a while.
+    [[ -d "$MEDIA-removed" ]] && cp -a -u "$MEDIA-removed/." "$DATA_DIR/media/"
+    cp -a "$MEDIA/." "$DATA_DIR/media/"
+  else
+    tar -xzf "$MEDIA" -C "$DATA_DIR"
+  fi
   chown -R examaru:examaru "$DATA_DIR"
 fi
 (cd "$APP_DIR" && runuser -u examaru -- "$APP_DIR/.venv/bin/alembic" upgrade head)

@@ -25,7 +25,7 @@
     <a class="qlink" href="/admin/questions/{{ q.id }}?back={{ back|urlencode }}">
       <div class="small muted">
         {{ q.exam.code }} · {{ q.sort_label }} ·
-        {% if q.effective_kind == 'flashcard' %}Lernkarte{% else %}Antwort <strong>{{ q.effective_answer }}</strong>{% endif %}
+        {% if q.effective_kind == 'flashcard' %}Lernkarte{% elif q.effective_kind == 'ordering' %}Drag &amp; Drop ({{ q.effective_answer|length }} Schritte){% else %}Antwort <strong>{{ q.effective_answer }}</strong>{% endif %}
         {% if q.community_consensus is not none %} · Konsens {{ q.community_consensus|pct }}{% endif %}
       </div>
       <div class="clamp">{{ q.display_text }}</div>
