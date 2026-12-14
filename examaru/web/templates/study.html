@@ -114,7 +114,11 @@
   <form method="post" action="/study/{{ rnd.id }}/known" id="known-form" data-key="k" hidden>
     <input type="hidden" name="qid" value="{{ q.id }}">
   </form>
+  {% if back_pos is not none %}
+  <form method="get" action="/study/{{ rnd.id }}/review/{{ back_pos }}" data-key="z" id="back-form" hidden></form>
+  {% endif %}
   <form method="post" action="/study/{{ rnd.id }}/end" class="end-round">
+    {% if back_pos is not none %}<button class="btn btn-link small" type="submit" form="back-form" title="Vorherige Frage ansehen, z. B. um sie noch auszublenden">← Vorherige Frage <kbd>Z</kbd></button>{% endif %}
     <button class="btn btn-link small" type="submit">Runde beenden</button>
     {% if user.is_admin %}<a class="small" href="/admin/questions/{{ q.id }}">Antwort korrigieren</a>{% endif %}
   </form>

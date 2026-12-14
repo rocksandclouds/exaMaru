@@ -50,14 +50,17 @@ def option_order(letters: list[str], seed: str, texts: list[str] | None = None) 
     return letters
 
 
-def option_view(question: Question, rnd: StudyRound | None) -> list[dict]:
+def option_view(question: Question, rnd: StudyRound | None,
+                position: int | None = None) -> list[dict]:
     """Options as shown: ``letter`` (original, used for grading and the discussion),
     ``label`` (shown) and ``text``. With shuffled options the labels are A, B, C … in the
-    new order; the seed includes the position so a repeat shows a new order."""
+    new order; the seed includes the position so a repeat shows a new order. ``position``
+    defaults to the round's current position (other values: looking back)."""
     options = question.display_options or {}
     letters = list(options)
     if rnd is not None and rnd.shuffle_options and len(letters) > 1:
-        order = option_order(letters, f"{rnd.id}:{rnd.position}:{question.id}",
+        pos = rnd.position if position is None else position
+        order = option_order(letters, f"{rnd.id}:{pos}:{question.id}",
                              list(options.values()))
         return [{"letter": orig, "label": chr(ord("A") + i), "text": options[orig]}
                 for i, orig in enumerate(order)]
@@ -179,11 +182,31 @@ def current_item(rnd: StudyRound) -> dict | None:
     return rnd.queue[rnd.position]
 
 
-def answer_at_position(session: Session, rnd: StudyRound) -> RoundAnswer | None:
+def answer_at_position(session: Session, rnd: StudyRound,
+                       position: int | None = None) -> RoundAnswer | None:
+    pos = rnd.position if position is None else position
     return session.scalar(
-        select(RoundAnswer).where(RoundAnswer.round_id == rnd.id,
-                                  RoundAnswer.position == rnd.position)
+        select(RoundAnswer).where(RoundAnswer.round_id == rnd.id, RoundAnswer.position == pos)
     )
+
+
+def can_review(session: Session, rnd: StudyRound, position: int) -> bool:
+    """A position can be looked at again once it was answered and the round moved on
+    (or ended)."""
+    if position < 0 or position >= len(rnd.queue):
+        return False
+    if rnd.finished_at is None and position >= rnd.position:
+        return False
+    return answer_at_position(session, rnd, position) is not None
+
+
+def last_review_position(session: Session, rnd: StudyRound) -> int | None:
+    """Last answered position before the current one (or the last one of an ended round)."""
+    start = rnd.position if rnd.finished_at is None else len(rnd.queue)
+    for pos in range(min(start, len(rnd.queue)) - 1, -1, -1):
+        if answer_at_position(session, rnd, pos) is not None:
+            return pos
+    return None
 
 
 def _get_state(session: Session, user_id: int, question_id: int) -> CardState:
@@ -269,6 +292,23 @@ def mark_known(session: Session, rnd: StudyRound, question: Question,
     flag_modified(rnd, "queue")
     set_hidden(session, rnd.user_id, question.id, True)
     advance(rnd)
+
+
+def hide_answered(session: Session, rnd: StudyRound, question_id: int) -> None:
+    """'Weiß ich' for a question already answered in this round (the current one after the
+    feedback, or an earlier one when looking back): hide it permanently and drop its
+    repeats that are still pending. The Leitner result of the answer stays."""
+    set_hidden(session, rnd.user_id, question_id, True)
+    if rnd.finished_at is not None:
+        return
+    # The current item counts as pending if it has not been answered yet.
+    first_pending = rnd.position + (1 if answer_at_position(session, rnd) is not None else 0)
+    rnd.queue = rnd.queue[:first_pending] + [
+        item for item in rnd.queue[first_pending:] if item["qid"] != question_id
+    ]
+    flag_modified(rnd, "queue")
+    if rnd.position >= len(rnd.queue):
+        rnd.finished_at = utcnow()
 
 
 def advance(rnd: StudyRound) -> None:

@@ -286,3 +286,38 @@ def test_all_exams_filter_with_empty_value(client):
     for url in ("/admin/questions?exam=&f=all&q=", "/hidden?exam=", "/stats?exam=",
                 "/clarify?exam=&status=open"):
         assert client.get(url).status_code == 200, url
+
+
+def test_look_back_and_hide_previous_question(client, db):
+    login(client)
+    upload(client)
+    exam_id = db.query(Question).first().exam_id
+    r = client.post("/study/start", data={"exam_id": exam_id, "mode": "sequential", "size": 3},
+                    follow_redirects=False)
+    rid = int(r.headers["location"].rsplit("/", 1)[1])
+    page = client.get(f"/study/{rid}").text
+    assert "Vorherige Frage" not in page
+    # not answered yet -> no look back
+    assert client.get(f"/study/{rid}/review/0", follow_redirects=False).status_code == 303
+    qid = _form_value(page, "qid")
+    client.post(f"/study/{rid}/answer", data={"qid": qid, "opt": "A"})  # wrong -> repeat
+    page = client.post(f"/study/{rid}/next", data={"pos": 0}).text
+    assert f"/study/{rid}/review/0" in page and "Vorherige Frage" in page
+    page = client.get(f"/study/{rid}/review/0").text
+    assert "Rückblick" in page and "Leider falsch" in page and "deine Wahl" in page
+    page = client.post(f"/study/{rid}/review/0/hide", data={"hidden": 1}).text
+    assert "ausgeblendet" in page and "Wieder einblenden" in page
+    db.expire_all()
+    state = db.get(CardState, (db.query(CardState).first().user_id, int(qid)))
+    assert state.hidden
+    rnd = db.get(StudyRound, rid)
+    assert [i["qid"] for i in rnd.queue].count(int(qid)) == 1  # repeat dropped
+    # undo
+    client.post(f"/study/{rid}/review/0/hide", data={"hidden": 0})
+    db.expire_all()
+    assert not db.get(CardState, (state.user_id, int(qid))).hidden
+    # the current question is unchanged and still answerable
+    assert "Wähle 2" in client.get(f"/study/{rid}").text
+    # ended round: last question can be looked at from the summary
+    page = client.post(f"/study/{rid}/end").text
+    assert "Runde beendet" in page and f"/study/{rid}/review/0" in page

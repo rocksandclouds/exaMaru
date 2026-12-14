@@ -16,6 +16,7 @@
     <input type="hidden" name="size" value="{{ rnd.size }}">
     <button class="btn btn-primary" type="submit" autofocus>Nächste Runde <kbd>Enter</kbd></button>
     <a class="btn" href="/">Übersicht</a>
+    {% if back_pos is not none %}<a class="btn" href="/study/{{ rnd.id }}/review/{{ back_pos }}">Letzte Frage ansehen</a>{% endif %}
   </form>
 </div>
 {% endblock %}

@@ -108,6 +108,13 @@ Community-Antwort. Diskussion/Votes ändern ihn nicht, ein geändertes Abstimmer
 * Falsche Antwort → Frage wird `repeat_wrong_after` Positionen später erneut eingereiht
   (max. `max_repeats_per_round`). Wiederholungen ändern das Fach nicht.
 * „Weiß ich“ → `hidden = true` (dauerhaft, pro Benutzer), einzeln/alle wieder einblendbar.
+* Rückblick: `/study/<rid>/review/<pos>` zeigt eine bereits beantwortete Frage der Runde
+  (nur lesend, `can_review`: Antwort vorhanden und Position < aktuelle bzw. Runde beendet;
+  Taste `Z` = vorherige, auch von der Auswertung aus). Dort „Weiß ich“ (`hide_answered`:
+  ausblenden, noch ausstehende Wiederholungen – auch die aktuelle, falls unbeantwortet –
+  aus der Warteschlange entfernen; das Karteikasten-Ergebnis bleibt) bzw. „Wieder einblenden“
+  (stellt entfernte Wiederholungen nicht wieder her). Mischreihenfolge über die Position der
+  Frage (`option_view(…, position)`).
 * Modi: `leitner`, `wrong` (times_wrong > 0; zuletzt falsche zuerst, dann Fehlerquote), `new`,
   `sequential` (nach Topic/Nummer ab `seq_topic/seq_number`, mit Umlauf). Alle Modi
   aktualisieren den Kartenstand. Pro Benutzer und Prüfung nur eine offene Runde.
