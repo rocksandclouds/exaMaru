@@ -10,7 +10,10 @@ from examaru.models import AnswerOverride, CardState, Question, RoundAnswer, Use
 from examaru.study import (
     StudyError,
     advance,
+    can_review,
     current_item,
+    hide_answered,
+    last_review_position,
     mark_known,
     self_rate,
     start_round,
@@ -233,3 +236,38 @@ def test_option_view_labels(setup):
     assert len(seen) > 1
     rnd.shuffle_options = False
     assert [o["letter"] for o in option_view(question, rnd)] == list("ABCD")
+
+
+def test_hide_earlier_question_drops_its_pending_repeat(setup):
+    db, user, exam_id = setup
+    rnd = start_round(db, user.id, exam_id, "sequential", 3, SETTINGS)
+    target = q(db, rnd)
+    submit_answer(db, rnd, target, "B", SETTINGS)  # wrong -> repeat queued
+    assert last_review_position(db, rnd) is None and not can_review(db, rnd, 0)
+    advance(rnd)
+    assert last_review_position(db, rnd) == 0 and can_review(db, rnd, 0)
+    assert not can_review(db, rnd, 1)
+    submit_answer(db, rnd, q(db, rnd), "A", SETTINGS)
+    advance(rnd)
+    assert len(rnd.queue) == 4
+    hide_answered(db, rnd, target.id)  # looking back at position 0
+    state = db.get(CardState, (user.id, target.id))
+    assert state.hidden and (state.box, state.times_wrong) == (1, 1)  # result stays
+    assert [i["qid"] for i in rnd.queue].count(target.id) == 1
+    assert len(rnd.queue) == 3 and rnd.finished_at is None
+    submit_answer(db, rnd, q(db, rnd), "A", SETTINGS)
+    advance(rnd)
+    assert rnd.finished_at is not None
+    assert last_review_position(db, rnd) == 2 and can_review(db, rnd, 2)
+
+
+def test_hide_earlier_question_removes_current_unanswered_repeat(setup):
+    db, user, exam_id = setup
+    rnd = start_round(db, user.id, exam_id, "sequential", 1,
+                      Settings(repeat_wrong_after=1, max_repeats_per_round=2))
+    target = q(db, rnd)
+    submit_answer(db, rnd, target, "B", Settings(repeat_wrong_after=1))
+    advance(rnd)
+    assert current_item(rnd) == {"qid": target.id, "repeat": True}
+    hide_answered(db, rnd, target.id)
+    assert len(rnd.queue) == 1 and rnd.finished_at is not None

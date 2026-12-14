@@ -12,6 +12,7 @@ from examaru.auth import UserError, create_user, set_password
 from examaru.config import get_settings
 from examaru.importer import ImportFailed, import_questions
 from examaru.models import Exam, Import, Question, User, utcnow
+from examaru.ordering import is_candidate
 from examaru.parsing import exam_code_from_filename, looks_partial
 from examaru.web.common import admin_user, flash, get_db, opt_int, redirect, render
 
@@ -189,6 +190,7 @@ def question_detail(qid: int, request: Request, back: str = "", user: User = Dep
     return render(request, "admin/question_detail.html", {
         "q": question, "discussion": discussion, "back": back,
         "disputed": question.is_disputed(get_settings().disputed_threshold),
+        "is_dd_candidate": is_candidate(question.text),
     })
 
 

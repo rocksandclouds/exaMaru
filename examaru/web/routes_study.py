@@ -12,14 +12,20 @@ from sqlalchemy.orm import Session, selectinload
 from examaru.config import get_settings
 from examaru.leitner import MODES
 from examaru.models import CardState, Exam, Question, QuestionImage, StudyRound, User, utcnow
+from examaru.ordering import is_candidate
 from examaru.stats import exam_overviews, exam_stats
 from examaru.study import (
+    TYPED_MAX,
     StudyError,
     advance,
     answer_at_position,
+    can_review,
     current_item,
+    hide_answered,
+    last_review_position,
     mark_known,
     option_view,
+    ordering_view,
     round_summary,
     self_rate,
     set_hidden,
@@ -88,9 +94,24 @@ def _load_question(db: Session, qid: int) -> Question:
     return q
 
 
+def _ordering_context(question: Question, rnd: StudyRound, answer) -> dict:
+    items = question.ordering_items or {}
+    correct_seq = question.effective_answer or ""
+    given = (answer.selected or "") if answer else ""
+    return {
+        "pool": ordering_view(question, rnd),
+        "steps": len(correct_seq),
+        "given": [{"letter": c, "text": items.get(c, "?"),
+                   "ok": i < len(correct_seq) and correct_seq[i] == c}
+                  for i, c in enumerate(given)],
+        "correct": [{"letter": c, "text": items.get(c, "?")} for c in correct_seq],
+        "distractors": [t for c, t in items.items() if c not in correct_seq],
+    }
+
+
 @router.get("/study/{rid}")
-def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends(current_user),
-               db: Session = Depends(get_db)):
+def study_view(rid: int, request: Request, reveal: int = 0, mine: str = "",
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
     rnd = _get_round(db, rid, user)
     item = current_item(rnd)
     if item is None:
@@ -98,7 +119,8 @@ def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends
             rnd.finished_at = utcnow()
             db.commit()
         return render(request, "study_done.html",
-                      {"rnd": rnd, "summary": round_summary(db, rnd), "exam": rnd.exam})
+                      {"rnd": rnd, "summary": round_summary(db, rnd), "exam": rnd.exam,
+                       "back_pos": last_review_position(db, rnd)})
     question = _load_question(db, item["qid"])
     answer = answer_at_position(db, rnd)
     state = db.get(CardState, (user.id, question.id))
@@ -108,7 +130,13 @@ def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends
     settings = get_settings()
     options = option_view(question, rnd)
     labels = {o["letter"]: o["label"] for o in options}
+    kind = question.effective_kind
+    ordering = _ordering_context(question, rnd, answer) if kind == "ordering" else None
+    typed = (answer.typed if answer is not None else mine.strip()[:TYPED_MAX]) or ""
     return render(request, "study.html", {
+        "ordering": ordering,
+        "dd_candidate": kind == "flashcard" and is_candidate(question.text),
+        "typed": typed,
         "options": options,
         "labels": labels if any(k != v for k, v in labels.items()) else None,
         "rnd": rnd,
@@ -117,7 +145,7 @@ def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends
         "answer": answer,
         "state": state,
         "reveal": bool(reveal) or answer is not None,
-        "kind": question.effective_kind,
+        "kind": kind,
         "upcoming_repeat": upcoming_repeat,
         "discussion": discussion,
         "disputed": question.is_disputed(settings.disputed_threshold),
@@ -127,7 +155,69 @@ def study_view(rid: int, request: Request, reveal: int = 0, user: User = Depends
         "correct_letters": set(question.effective_answer or ""),
         "progress_pos": rnd.position + 1,
         "progress_total": len(rnd.queue),
+        "back_pos": last_review_position(db, rnd),
     })
+
+
+@router.get("/study/{rid}/review/{pos}")
+def study_review(rid: int, pos: int, request: Request, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    """Look back at an already answered question of the round (read-only, can be hidden)."""
+    rnd = _get_round(db, rid, user)
+    if not can_review(db, rnd, pos):
+        return redirect(f"/study/{rid}")
+    item = rnd.queue[pos]
+    question = _load_question(db, item["qid"])
+    answer = answer_at_position(db, rnd, pos)
+    state = db.get(CardState, (user.id, question.id))
+    discussion = sorted(question.discussion or [], key=lambda c: -int(c.get("upvotes") or 0))
+    settings = get_settings()
+    options = option_view(question, rnd, pos)
+    labels = {o["letter"]: o["label"] for o in options}
+    prev_pos = next((p for p in range(pos - 1, -1, -1) if can_review(db, rnd, p)), None)
+    next_pos = next((p for p in range(pos + 1, len(rnd.queue)) if can_review(db, rnd, p)), None)
+    kind = question.effective_kind
+    return render(request, "study_review.html", {
+        "ordering": _ordering_context(question, rnd, answer) if kind == "ordering" else None,
+        "typed": answer.typed or "",
+        "options": options,
+        "labels": labels if any(k != v for k, v in labels.items()) else None,
+        "rnd": rnd,
+        "item": item,
+        "pos": pos,
+        "q": question,
+        "answer": answer,
+        "state": state,
+        "kind": kind,
+        "discussion": discussion,
+        "disputed": question.is_disputed(settings.disputed_threshold),
+        "question_images": [i for i in question.images if i.role == "question"],
+        "answer_images": [i for i in question.images if i.role == "answer"],
+        "selected": set(answer.selected or ""),
+        "correct_letters": set(question.effective_answer or ""),
+        "progress_pos": pos + 1,
+        "progress_total": len(rnd.queue),
+        "prev_pos": prev_pos,
+        "next_pos": next_pos,
+    })
+
+
+@router.post("/study/{rid}/review/{pos}/hide")
+def study_review_hide(rid: int, pos: int, request: Request, hidden: int = Form(1),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """'Weiß ich' (or undo) for a question looked at again."""
+    rnd = _get_round(db, rid, user)
+    if not can_review(db, rnd, pos):
+        return redirect(f"/study/{rid}")
+    qid = rnd.queue[pos]["qid"]
+    if hidden:
+        hide_answered(db, rnd, qid)
+        flash(request, "Frage ausgeblendet („Weiß ich“).", "info")
+    else:
+        set_hidden(db, user.id, qid, False)
+        flash(request, "Frage wieder eingeblendet.", "success")
+    db.commit()
+    return redirect(f"/study/{rid}/review/{pos}")
 
 
 def _check_current(rnd: StudyRound, qid: int) -> None:
@@ -155,11 +245,12 @@ async def study_answer(rid: int, request: Request, user: User = Depends(current_
 
 @router.post("/study/{rid}/self")
 def study_self(rid: int, request: Request, qid: int = Form(...), knew: int = Form(...),
-               user: User = Depends(current_user), db: Session = Depends(get_db)):
+               mine: str = Form(""), user: User = Depends(current_user),
+               db: Session = Depends(get_db)):
     rnd = _get_round(db, rid, user)
     try:
         _check_current(rnd, qid)
-        self_rate(db, rnd, _load_question(db, qid), bool(knew))
+        self_rate(db, rnd, _load_question(db, qid), bool(knew), typed=mine)
         db.commit()
     except StudyError as exc:
         db.rollback()
@@ -178,10 +269,7 @@ def study_known(rid: int, request: Request, qid: int = Form(...),
             mark_known(db, rnd, question)
         else:
             # Already answered: just hide and drop pending repeats.
-            set_hidden(db, user.id, qid, True)
-            rnd.queue = rnd.queue[: rnd.position + 1] + [
-                i for i in rnd.queue[rnd.position + 1:] if i["qid"] != qid
-            ]
+            hide_answered(db, rnd, qid)
             advance(rnd)
         db.commit()
         flash(request, "Frage ausgeblendet („Weiß ich“).", "info")

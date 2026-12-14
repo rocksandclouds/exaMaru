@@ -286,3 +286,158 @@ def test_all_exams_filter_with_empty_value(client):
     for url in ("/admin/questions?exam=&f=all&q=", "/hidden?exam=", "/stats?exam=",
                 "/clarify?exam=&status=open"):
         assert client.get(url).status_code == 200, url
+
+
+def test_look_back_and_hide_previous_question(client, db):
+    login(client)
+    upload(client)
+    exam_id = db.query(Question).first().exam_id
+    r = client.post("/study/start", data={"exam_id": exam_id, "mode": "sequential", "size": 3},
+                    follow_redirects=False)
+    rid = int(r.headers["location"].rsplit("/", 1)[1])
+    page = client.get(f"/study/{rid}").text
+    assert "Vorherige Frage" not in page
+    # not answered yet -> no look back
+    assert client.get(f"/study/{rid}/review/0", follow_redirects=False).status_code == 303
+    qid = _form_value(page, "qid")
+    client.post(f"/study/{rid}/answer", data={"qid": qid, "opt": "A"})  # wrong -> repeat
+    page = client.post(f"/study/{rid}/next", data={"pos": 0}).text
+    assert f"/study/{rid}/review/0" in page and "Vorherige Frage" in page
+    page = client.get(f"/study/{rid}/review/0").text
+    assert "Rückblick" in page and "Leider falsch" in page and "deine Wahl" in page
+    page = client.post(f"/study/{rid}/review/0/hide", data={"hidden": 1}).text
+    assert "ausgeblendet" in page and "Wieder einblenden" in page
+    db.expire_all()
+    state = db.get(CardState, (db.query(CardState).first().user_id, int(qid)))
+    assert state.hidden
+    rnd = db.get(StudyRound, rid)
+    assert [i["qid"] for i in rnd.queue].count(int(qid)) == 1  # repeat dropped
+    # undo
+    client.post(f"/study/{rid}/review/0/hide", data={"hidden": 0})
+    db.expire_all()
+    assert not db.get(CardState, (state.user_id, int(qid))).hidden
+    # the current question is unchanged and still answerable
+    assert "Wähle 2" in client.get(f"/study/{rid}").text
+    # ended round: last question can be looked at from the summary
+    page = client.post(f"/study/{rid}/end").text
+    assert "Runde beendet" in page and f"/study/{rid}/review/0" in page
+
+DD_RECORD = {
+    "url": "https://www.examtopics.com/discussions/microsoft/view/9-exam-sc-300-topic-2-question-73-discussion/",
+    "question_no": "Exam SC-300 topic 2 question 73 discussion",
+    "question": ("DRAG DROP You need to prevent users from accessing https://contoso.com. Which three "
+                 "actions should you perform in sequence? To answer, move the appropriate actions "
+                 "from the list of actions to the answer area and arrange them in the correct order."),
+    "options": {},
+    "discussion": [
+        "1) Create a remote network 2) Configure a security profile 3) Create a web content "
+        "filtering policy upvoted 5 times Submit Cancel",
+        "answer is correct upvoted 4 times Submit Cancel",
+    ],
+    "vote_counts": {}, "most_voted": "", "community_answer": "Not available",
+}
+
+
+def test_drag_drop_setup_and_study(client, db):
+    login(client)
+    upload(client, json.dumps([DD_RECORD]).encode(), filename="SC-300 dd.json")
+    q = db.query(Question).one()
+    assert q.effective_kind == "flashcard"
+    listing = client.get("/clarify?status=dd_open").text
+    assert "Drag &amp; Drop (1)" in listing and f"/clarify/{q.id}/ordering" in listing
+    page = client.get(f"/clarify/{q.id}/ordering").text
+    assert "1 | Create a remote network" in page and "Vorbelegt: Reihenfolge aus der Diskussion" in page
+    r = client.post(f"/clarify/{q.id}/ordering", data={"spec": "1 | x\n1 | y"}, follow_redirects=False)
+    assert "/ordering" in r.headers["location"]
+    spec = ("1 | Create a remote network\n2 | Configure a security profile\n"
+            "3 | Create a web content filtering policy\n- | Enable traffic forwarding")
+    r = client.post(f"/clarify/{q.id}/ordering", data={"spec": spec, "status": "dd_open"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    db.expire_all()
+    q = db.get(Question, q.id)
+    assert q.effective_kind == "ordering" and q.effective_answer == "ABC"
+    assert q.override.items["D"] == "Enable traffic forwarding"
+    assert "Drag &amp; Drop eingerichtet (1)" in client.get("/clarify?status=dd_done").text
+    assert "Drag &amp; Drop bearbeiten" in client.get(f"/admin/questions/{q.id}").text
+
+    def start():
+        r = client.post("/study/start", data={"exam_id": q.exam_id, "mode": "sequential", "size": 5},
+                        follow_redirects=False)
+        return int(r.headers["location"].rsplit("/", 1)[1])
+
+    rid = start()
+    page = client.get(f"/study/{rid}").text
+    assert 'class="dd-item"' in page and page.count('data-letter="') == 4
+    assert "Antwortbereich (3 Schritte)" in page
+    page = client.post(f"/study/{rid}/answer", data={"qid": q.id, "opt": ["A", "C", "B"]}).text
+    assert "Leider falsch" in page and "Richtige Reihenfolge" in page and "Nicht benötigt" in page
+    client.post(f"/study/{rid}/end")
+    page = client.get(f"/study/{rid}/review/0").text
+    assert "Rückblick" in page and "Deine Reihenfolge" in page and "Nicht benötigt" in page
+    rid = start()
+    page = client.post(f"/study/{rid}/answer", data={"qid": q.id, "opt": ["A", "B", "C"]}).text
+    assert "Richtige Reihenfolge!" in page
+    # A normal correction replaces the set-up.
+    client.post(f"/admin/questions/{q.id}/override", data={"answer_text": "frei", "back": ""})
+    db.expire_all()
+    assert db.get(Question, q.id).effective_kind == "flashcard"
+
+
+def test_flashcard_typed_answer(client, db):
+    from examaru.models import RoundAnswer
+
+    login(client)
+    upload(client)
+    exam_id = db.query(Question).first().exam_id
+    r = client.post("/study/start", data={"exam_id": exam_id, "mode": "new", "size": 3},
+                    follow_redirects=False)
+    rid = int(r.headers["location"].rsplit("/", 1)[1])
+    page = client.get(f"/study/{rid}").text
+    while "Antwort zeigen" not in page:
+        client.post(f"/study/{rid}/known", data={"qid": _form_value(page, "qid")})
+        page = client.get(f"/study/{rid}").text
+    assert 'name="mine"' in page
+    page = client.get(f"/study/{rid}", params={"reveal": 1, "mine": "A2 B1\n<C3>"}).text
+    assert "Deine Antwort" in page and "&lt;C3&gt;" in page
+    qid = _form_value(page, "qid")
+    page = client.post(f"/study/{rid}/self", data={"qid": qid, "knew": 0, "mine": "A2 B1\n<C3>"}).text
+    assert "Deine Antwort" in page
+    ans = db.query(RoundAnswer).filter_by(question_id=int(qid)).one()
+    assert ans.typed == "A2 B1\n<C3>" and ans.correct is False
+    client.post(f"/study/{rid}/end")
+    page = client.get(f"/study/{rid}/review/{ans.position}").text
+    assert "Rückblick" in page and "&lt;C3&gt;" in page and "Nicht gewusst" in page
+
+
+def test_drag_drop_suggestions_merged_and_applied(client, db):
+    rec = dict(DD_RECORD)
+    rec["discussion"] = [
+        "1) Create a remote network 2) Configure a security profile 3) Create a web content "
+        "filtering policy upvoted 5 times",
+        "1. Configure a security profile 2. Create a remote network 3. Create a web content "
+        "filtering policy upvoted 1 times",
+    ]
+    login(client)
+    upload(client, json.dumps([rec]).encode(), filename="SC-300 dd.json")
+    q = db.query(Question).one()
+
+    def spec(html):
+        return re.search(r'name="spec"[^>]*>(.*?)</textarea>', html, re.S).group(1)
+
+    page = client.get(f"/clarify/{q.id}/ordering?status=dd_open").text
+    assert spec(page).startswith("1 | Create a remote network")
+    assert "aktuell im Feld" in page and "use=d1" in page and "use=d0" not in page
+    page = client.get(f"/clarify/{q.id}/ordering?status=dd_open&use=d1").text
+    assert spec(page).startswith("1 | Configure a security profile")
+    assert "use=d0" in page
+
+
+def test_static_assets_versioned_by_content(client):
+    from examaru.web.common import templates
+
+    login(client)
+    page = client.get("/").text
+    v = templates.env.globals["asset_version"]
+    assert f"/static/app.css?v={v}" in page and f"/static/app.js?v={v}" in page
+    assert v != templates.env.globals["version"]

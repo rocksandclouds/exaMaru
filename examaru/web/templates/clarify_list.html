@@ -18,21 +18,27 @@
     {% for e in exams %}<option value="{{ e.id }}" {% if exam_id == e.id %}selected{% endif %}>{{ e.label }}</option>{% endfor %}
   </select>
   <noscript><button class="btn">Filtern</button></noscript>
-  {% if rows %}<a class="btn btn-primary" href="/clarify/next?{{ params }}">{{ 'Klären starten' if status == 'open' else 'Durchgehen' }} →</a>{% endif %}
+  {% if rows %}<a class="btn btn-primary" href="/clarify/next?{{ params }}">{{ 'Klären starten' if status == 'open' else 'Einrichten starten' if status == 'dd_open' else 'Durchgehen' }} →</a>{% endif %}
 </form>
+{% if status in ('dd_open', 'dd_done') %}<p class="small muted">Drag-&amp;-Drop-Fragen mit Reihenfolge („Which three actions should you perform in sequence?“).
+  Einmal einrichten (Aktionen aus der Abbildung, richtige Reihenfolge) – danach werden sie beim Lernen per Drag &amp; Drop
+  beantwortet und automatisch bewertet. Zuordnungsfragen („drag … to the correct targets“) bleiben Lernkarten.</p>{% endif %}
 {% if status == 'review' %}<p class="small muted">Geklärte Fragen, deren Text, Optionen oder Community-Antwort sich beim Import geändert haben.</p>{% endif %}
 <ul class="qlist">
   {% for q in rows %}
   <li class="card qrow">
-    <a class="qlink" href="/clarify/{{ q.id }}?{{ params }}">
+    {% set dd = status in ('dd_open', 'dd_done') %}
+    <a class="qlink" href="/clarify/{{ q.id }}{{ '/ordering' if dd }}?{{ params }}">
       <div class="small muted">
-        {{ q.exam.code }} · {{ q.sort_label }} · {{ reason(q) }}
+        {{ q.exam.code }} · {{ q.sort_label }}{% if not dd %} · {{ reason(q) }}{% endif %}
         {% if q.community_answer %} · Community {{ q.community_answer }}{% endif %}
-        {% if q.override and q.override.answer %} · festgelegt <strong>{{ q.override.answer }}</strong>{% endif %}
+        {% if q.ordering_items %} · {{ q.override.answer|length }} Schritte, {{ q.ordering_items|length }} Aktionen
+        {% elif q.override and q.override.answer %} · festgelegt <strong>{{ q.override.answer }}</strong>{% endif %}
       </div>
       <div class="clamp">{{ q.display_text }}</div>
       <div class="tags small">
-        {% if q.override %}<span class="tag tag-override">korrigiert</span>{% else %}<span class="tag tag-warn">umstritten</span>{% endif %}
+        {% if dd %}{% if q.ordering_items %}<span class="tag tag-override">eingerichtet</span>{% else %}<span class="tag tag-info">Drag &amp; Drop</span>{% endif %}
+        {% elif q.override %}<span class="tag tag-override">korrigiert</span>{% else %}<span class="tag tag-warn">umstritten</span>{% endif %}
         {% if q.needs_review %}<span class="tag tag-warn">zu prüfen</span>{% endif %}
         {% if q.kind == 'multi' or (q.choose_count or 1) > 1 %}<span class="tag tag-info">Mehrfach</span>{% endif %}
       </div>

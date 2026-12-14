@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1f6feb">
   <title>{% block title %}exaMaru{% endblock %} · exaMaru</title>
-  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <script src="/static/app.js?v={{ version }}" defer></script>
+  <script src="/static/app.js?v={{ asset_version }}" defer></script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
 {% if user %}

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_macros.html" import answer_info, discussion_block, images %}
+{% block title %}{{ q.exam.code }} – Rückblick Frage {{ progress_pos }}/{{ progress_total }}{% endblock %}
+{% block body_class %}page-study{% endblock %}
+{% block content %}
+{% set hidden = state is not none and state.hidden %}
+<div class="study">
+  <div class="study-meta small">
+    <span>{{ q.exam.code }} · {{ MODES[rnd.mode] }}</span>
+    <span>Rückblick: Frage {{ progress_pos }}/{{ progress_total }}</span>
+  </div>
+  <div class="tags small">
+    <span class="tag tag-info">Rückblick</span>
+    <span class="tag">{{ q.sort_label }}</span>
+    {% if state and state.times_seen %}<span class="tag tag-box b{{ state.box }}">Fach {{ state.box }}</span>{% endif %}
+    {% if item.repeat %}<span class="tag tag-warn">Wiederholung</span>{% endif %}
+    {% if hidden %}<span class="tag tag-warn">ausgeblendet</span>{% endif %}
+    {% if q.answer_source == 'override' %}<span class="tag tag-override">korrigiert</span>{% elif disputed %}<span class="tag tag-warn">umstritten</span>{% endif %}
+  </div>
+
+  <article class="card question">
+    <div class="q-text">{{ q.display_text|qtext(question_images) }}</div>
+  </article>
+
+  {% if answer.action == 'known' %}
+  <div class="result" role="status">„Weiß ich“ – ohne Antwort ausgeblendet.</div>
+  {% elif kind == 'ordering' %}
+  <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}" role="status">{{ '✔ Richtige Reihenfolge!' if answer.correct else '✘ Leider falsch.' }}</div>
+  {% elif kind == 'flashcard' %}
+  <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}" role="status">{{ 'Gewusst ✔' if answer.correct else 'Nicht gewusst' }}</div>
+  {% else %}
+  <div class="result {{ 'result-ok' if answer.correct else 'result-bad' }}" role="status">{{ '✔ Richtig!' if answer.correct else '✘ Leider falsch.' }}</div>
+  {% endif %}
+
+  {% if typed %}
+  <div class="card mine-shown"><div class="small muted">Deine Antwort</div><div class="mine-text">{{ typed }}</div></div>
+  {% endif %}
+
+  {% if ordering %}
+  <div class="dd dd-result">
+    {% if ordering.given %}
+    <div class="dd-col">
+      <div class="dd-head small">Deine Reihenfolge</div>
+      <ol class="dd-list">
+        {% for it in ordering.given %}<li class="dd-item {{ 'is-correct' if it.ok else 'is-wrong' }}"><span class="dd-text">{{ it.text }}</span><span class="mark small">{{ '✔' if it.ok else '✘' }}</span></li>{% endfor %}
+      </ol>
+    </div>
+    {% endif %}
+    <div class="dd-col">
+      <div class="dd-head small">Richtige Reihenfolge</div>
+      <ol class="dd-list">
+        {% for it in ordering.correct %}<li class="dd-item is-correct"><span class="dd-text">{{ it.text }}</span></li>{% endfor %}
+      </ol>
+      {% if ordering.distractors %}
+      <div class="dd-head small">Nicht benötigt</div>
+      <ul class="dd-list dd-distractors">
+        {% for t in ordering.distractors %}<li class="dd-item"><span class="dd-text">{{ t }}</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+  {% elif options %}
+  <div class="options readonly">
+    {% for o in options %}
+    {% set is_sel = o.letter in selected %}{% set is_ok = o.letter in correct_letters %}
+    <div class="option {{ 'is-correct' if is_ok }} {{ 'is-selected' if is_sel }} {{ 'is-wrong' if is_sel and not is_ok }}">
+      <span class="letter">{{ o.label }}</span>
+      <span class="opt-text">{{ o.text }}</span>
+      <span class="mark small">{% if is_sel %}{{ 'deine Wahl ✔' if is_ok else 'deine Wahl ✘' }}{% elif is_ok %}richtig{% endif %}{% if labels %}<span class="orig" title="Buchstabe im Original / in der Diskussion">Original {{ o.letter }}</span>{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ answer_info(q, disputed, settings, None if ordering else labels) }}
+  {{ images(answer_images) }}
+
+  <div class="actions sticky-actions">
+    <form method="get" action="/study/{{ rnd.id }}{% if next_pos is not none and rnd.finished_at %}/review/{{ next_pos }}{% endif %}" data-key="enter">
+      <button class="btn btn-primary" type="submit" autofocus>{{ 'Zur aktuellen Frage' if rnd.finished_at is none else ('Nächste Frage' if next_pos is not none else 'Zur Auswertung') }} <kbd>Enter</kbd></button>
+    </form>
+    <form method="post" action="/study/{{ rnd.id }}/review/{{ pos }}/hide" data-key="k">
+      <input type="hidden" name="hidden" value="{{ 0 if hidden else 1 }}">
+      {% if hidden %}
+      <button class="btn" type="submit">Wieder einblenden <kbd>K</kbd></button>
+      {% else %}
+      <button class="btn" type="submit" title="Frage dauerhaft ausblenden">Weiß ich <kbd>K</kbd></button>
+      {% endif %}
+    </form>
+  </div>
+  <div class="end-round">
+    {% if prev_pos is not none %}
+    <form method="get" action="/study/{{ rnd.id }}/review/{{ prev_pos }}" data-key="z">
+      <button class="btn btn-link small" type="submit">← Vorherige Frage <kbd>Z</kbd></button>
+    </form>
+    {% else %}<span></span>{% endif %}
+    {% if next_pos is not none and rnd.finished_at is none %}
+    <a class="small" href="/study/{{ rnd.id }}/review/{{ next_pos }}">Nächste beantwortete Frage →</a>
+    {% endif %}
+    {% if user.is_admin %}<a class="small" href="/admin/questions/{{ q.id }}">Antwort korrigieren</a>{% endif %}
+  </div>
+  {{ discussion_block(discussion) }}
+</div>
+{% endblock %}

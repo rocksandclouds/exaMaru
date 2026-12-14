@@ -50,18 +50,33 @@ def option_order(letters: list[str], seed: str, texts: list[str] | None = None) 
     return letters
 
 
-def option_view(question: Question, rnd: StudyRound | None) -> list[dict]:
+def option_view(question: Question, rnd: StudyRound | None,
+                position: int | None = None) -> list[dict]:
     """Options as shown: ``letter`` (original, used for grading and the discussion),
     ``label`` (shown) and ``text``. With shuffled options the labels are A, B, C … in the
-    new order; the seed includes the position so a repeat shows a new order."""
+    new order; the seed includes the position so a repeat shows a new order. ``position``
+    defaults to the round's current position (other values: looking back)."""
     options = question.display_options or {}
     letters = list(options)
     if rnd is not None and rnd.shuffle_options and len(letters) > 1:
-        order = option_order(letters, f"{rnd.id}:{rnd.position}:{question.id}",
+        pos = rnd.position if position is None else position
+        order = option_order(letters, f"{rnd.id}:{pos}:{question.id}",
                              list(options.values()))
         return [{"letter": orig, "label": chr(ord("A") + i), "text": options[orig]}
                 for i, orig in enumerate(order)]
     return [{"letter": letter, "label": letter, "text": text} for letter, text in options.items()]
+
+
+def ordering_view(question: Question, rnd: StudyRound | None) -> list[dict]:
+    """Items of an ordering question in a random (seeded, reproducible) pool order:
+    ``letter`` (stored), ``key`` (shortcut 1–9) and ``text``. Always shuffled, otherwise
+    the set-up order could give the answer away."""
+    items = question.ordering_items or {}
+    letters = list(items)
+    seed = f"{rnd.id}:{rnd.position}:{question.id}" if rnd is not None else str(question.id)
+    random.Random(seed).shuffle(letters)
+    return [{"letter": letter, "key": i + 1, "text": items[letter]}
+            for i, letter in enumerate(letters)]
 
 
 def load_cards(session: Session, user_id: int, exam_id: int) -> list[leitner.CardInfo]:
@@ -179,11 +194,31 @@ def current_item(rnd: StudyRound) -> dict | None:
     return rnd.queue[rnd.position]
 
 
-def answer_at_position(session: Session, rnd: StudyRound) -> RoundAnswer | None:
+def answer_at_position(session: Session, rnd: StudyRound,
+                       position: int | None = None) -> RoundAnswer | None:
+    pos = rnd.position if position is None else position
     return session.scalar(
-        select(RoundAnswer).where(RoundAnswer.round_id == rnd.id,
-                                  RoundAnswer.position == rnd.position)
+        select(RoundAnswer).where(RoundAnswer.round_id == rnd.id, RoundAnswer.position == pos)
     )
+
+
+def can_review(session: Session, rnd: StudyRound, position: int) -> bool:
+    """A position can be looked at again once it was answered and the round moved on
+    (or ended)."""
+    if position < 0 or position >= len(rnd.queue):
+        return False
+    if rnd.finished_at is None and position >= rnd.position:
+        return False
+    return answer_at_position(session, rnd, position) is not None
+
+
+def last_review_position(session: Session, rnd: StudyRound) -> int | None:
+    """Last answered position before the current one (or the last one of an ended round)."""
+    start = rnd.position if rnd.finished_at is None else len(rnd.queue)
+    for pos in range(min(start, len(rnd.queue)) - 1, -1, -1):
+        if answer_at_position(session, rnd, pos) is not None:
+            return pos
+    return None
 
 
 def _get_state(session: Session, user_id: int, question_id: int) -> CardState:
@@ -216,6 +251,7 @@ def _record(
     correct: bool | None,
     action: str,
     settings: Settings,
+    typed: str | None = None,
 ) -> AnswerOutcome:
     item = current_item(rnd)
     if item is None or item["qid"] != question.id:
@@ -233,7 +269,7 @@ def _record(
         flag_modified(rnd, "queue")
     session.add(RoundAnswer(round_id=rnd.id, user_id=rnd.user_id, question_id=question.id,
                             position=rnd.position, selected=selected or None, correct=correct,
-                            action=action, is_repeat=is_repeat))
+                            action=action, is_repeat=is_repeat, typed=typed or None))
     session.flush()
     return AnswerOutcome(correct=correct, selected=selected, repeat_queued=repeat_queued)
 
@@ -241,8 +277,11 @@ def _record(
 def submit_answer(session: Session, rnd: StudyRound, question: Question, selected: str,
                   settings: Settings | None = None) -> AnswerOutcome:
     settings = settings or get_settings()
-    if question.effective_kind == "flashcard":
+    kind = question.effective_kind
+    if kind == "flashcard":
         raise StudyError("Lernkarten werden selbst bewertet.")
+    if kind == "ordering":
+        return _submit_ordering(session, rnd, question, selected, settings)
     valid = set(question.options or {})
     norm = "".join(sorted({c for c in selected.upper() if c in valid}))
     if not norm:
@@ -251,10 +290,29 @@ def submit_answer(session: Session, rnd: StudyRound, question: Question, selecte
     return _record(session, rnd, question, norm, correct, "answer", settings)
 
 
+def _submit_ordering(session: Session, rnd: StudyRound, question: Question, selected: str,
+                     settings: Settings) -> AnswerOutcome:
+    """Ordering: ``selected`` is the sequence of item letters; order matters."""
+    valid = set(question.ordering_items or {})
+    seq: list[str] = []
+    for c in selected.upper():
+        if c in valid and c not in seq:
+            seq.append(c)
+    if not seq:
+        raise StudyError("Bitte mindestens ein Element in den Antwortbereich ziehen.")
+    sequence = "".join(seq)[:16]
+    correct = sequence == (question.effective_answer or "")
+    return _record(session, rnd, question, sequence, correct, "answer", settings)
+
+
+TYPED_MAX = 4000
+
+
 def self_rate(session: Session, rnd: StudyRound, question: Question, knew: bool,
-              settings: Settings | None = None) -> AnswerOutcome:
+              settings: Settings | None = None, typed: str | None = None) -> AnswerOutcome:
     settings = settings or get_settings()
-    return _record(session, rnd, question, "", bool(knew), "self", settings)
+    typed = (typed or "").strip()[:TYPED_MAX] or None
+    return _record(session, rnd, question, "", bool(knew), "self", settings, typed=typed)
 
 
 def mark_known(session: Session, rnd: StudyRound, question: Question,
@@ -269,6 +327,23 @@ def mark_known(session: Session, rnd: StudyRound, question: Question,
     flag_modified(rnd, "queue")
     set_hidden(session, rnd.user_id, question.id, True)
     advance(rnd)
+
+
+def hide_answered(session: Session, rnd: StudyRound, question_id: int) -> None:
+    """'Weiß ich' for a question already answered in this round (the current one after the
+    feedback, or an earlier one when looking back): hide it permanently and drop its
+    repeats that are still pending. The Leitner result of the answer stays."""
+    set_hidden(session, rnd.user_id, question_id, True)
+    if rnd.finished_at is not None:
+        return
+    # The current item counts as pending if it has not been answered yet.
+    first_pending = rnd.position + (1 if answer_at_position(session, rnd) is not None else 0)
+    rnd.queue = rnd.queue[:first_pending] + [
+        item for item in rnd.queue[first_pending:] if item["qid"] != question_id
+    ]
+    flag_modified(rnd, "queue")
+    if rnd.position >= len(rnd.queue):
+        rnd.finished_at = utcnow()
 
 
 def advance(rnd: StudyRound) -> None:
